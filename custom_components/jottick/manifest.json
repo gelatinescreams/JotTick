@@ -1,6 +1,7 @@
 {
     "domain": "jottick",
     "name": "JotTick",
+    "categories": ["productivity_information.calendars_todos", "productivity_information.documents_photos"],
     "codeowners": ["@gelatinescreams"],
     "config_flow": true,
     "dependencies": ["http"],
