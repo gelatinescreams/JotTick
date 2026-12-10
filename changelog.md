@@ -1,5 +1,48 @@
 ### Changelog
 
+### 1.6.0 : 12/10/26
+* **Big security update. Please upgrade**
+  * Locked down image uploads and file paths so nothing can be written or copied where it should not be; thanks @sparke17
+  * Everything you type is now escaped on the dashboard. Titles, items, names, prizes and imported events can no longer run scripts
+  * HTML notes now live in a sandbox and markdown links only allow http and https
+  * iCal imports are cleaned up, size capped, and one nasty repeat rule can no longer freeze Home Assistant; thanks @howiea
+  * Calendar exports are private now. Export, click the download link, done. Old public exports get removed
+  * Sensitive services (iCal import, file import, points admin stuff) now need a Home Assistant admin or a linked points admin
+* **Optional AI assistant support**
+  * If you use an AI conversation agent in Home Assistant (OpenAI, Google Gemini, Ollama, Anthropic, etc), new scripts let it read JotTick, add list items, check items off, add tasks, move tasks, and create lists, task lists and notes
+  * Expose the jottick_ai scripts to Assist and "Make a camping list and add a tent"
+  * Not using an AI agent? Nothing changes for you
+* **More Assist**
+  * Added the task commands that were in the docs but never actually worked (oops). "Set fix bug to in progress on project", "Complete call client in work tasks"
+  * Now tells you when a list is not found instead of pretending it worked (good old doouble check)
+* **Bug squashing**
+  * Deleted notes, lists and tasks no longer leave ghost "unavailable" entities behind. Old ones get cleaned up on restart
+  * Deleting a list or task also removes its recurring resets and reminders. One stale reset can no longer stop the rest
+  * Quarterly (last day) resets now fire at the end of the actual quarter
+  * Editing items, due dates and images shows up right away
+  * Calendar popup works again, the calendar follows the month you are looking at, and every recurring type shows up
+  * Times and dates use your Home Assistant time zone (no more surprise UTC)
+  * Imported overnight and multi day events end on the right day, and big feeds no longer get cut off
+  * Stats tiles show numbers again
+  * User Achievements card, Leaderboard and History toggles, and Allow self claim actually do something now!
+  * Clear buttons really clear the data and added extra precaution
+  * Refresh Notifiers, quick action names and the iCal import boxes all fixed
+* **Faster**
+  * No more polling every 30 seconds, saves are batched, and the dashboard only watches JotTick
+  * Big attributes are kept out of your recorder database
+* **Little things**
+  * Press Enter to add list items and tasks
+  * New column colors are not black anymore
+  * Points, prizes and achievements services now show up properly in Developer Tools
+
+* **Upgrade Information**
+  * Core plugin files changed in 1.6.0, replace them all
+  * Replace all scripts, automations, inputs, intent_script.yaml and custom_sentences if you use this method
+  * (Recommended Method) Replace packages/jottick.yaml if using packages
+  * Replace your dashboard with the new jottick_dashboard.yaml
+  * Using an AI conversation agent? Turn on "Prefer handling commands locally" in your voice assistant and expose the jottick_ai scripts to Assist
+  * Using the old public calendar export link? Hit Export on the calendar tab for a new private one
+
 ### 1.5.6 : 4/6/26
 * **Added specific day selection for recurring resets**
   * New "Specific days" option added to all list level and item level recurring dropdowns

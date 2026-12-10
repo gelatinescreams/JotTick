@@ -1,40 +1,49 @@
 JotTickThought:
   action:
-    - service: jottick.create_note
+    - condition: template
+      value_template: "{{ (content | default('') | string | trim) != '' }}"
+    - action: jottick.create_note
       data:
-        title: "thought-{{ now().strftime('%Y-%m-%d %I:%M %p') }}"
-        content: "{{ content }}"
+        title: "Thought {{ now().strftime('%b %d %I:%M %p') }}"
+        content: "{{ content | default('') }}"
   speech:
-    text: "Thought saved"
+    text: "{{ 'Thought saved' if (content | default('') | string | trim) != '' else 'What is the thought?' }}"
 
 JotTickAddToList:
   action:
     - variables:
-        search_name: "{{ list_name | lower | trim }}"
+        search_name: "{{ list_name | default('') | lower | trim }}"
         found_id: >
           {% set ns = namespace(found='') %}
-          {% for state in states.sensor %}
-            {% set title = state_attr(state.entity_id, 'title') | default('') | lower %}
-            {% set cid = state_attr(state.entity_id, 'checklist_id') | default('') %}
-            {% if cid and (title == search_name or search_name in title) %}
+          {% for state in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
+            {% set title = state_attr(state.entity_id, 'title') | default('', true) | lower %}
+            {% set cid = state_attr(state.entity_id, 'checklist_id') | default('', true) %}
+            {% if cid and search_name and (title == search_name or search_name in title) %}
               {% set ns.found = cid %}
             {% endif %}
           {% endfor %}
           {{ ns.found }}
-    - if: "{{ found_id != '' }}"
+    - if: "{{ found_id != '' and (item | default('') | string | trim) != '' }}"
       then:
-        - service: jottick.add_checklist_item
+        - action: jottick.add_checklist_item
           data:
             checklist_id: "{{ found_id }}"
             text: "{{ item }}"
-      else:
-        - stop: "Sorry, I could not find a list called {{ list_name }}"
   speech:
-    text: "Added {{ item }} to {{ list_name }}"
+    text: >
+      {% set search_name = list_name | default('') | lower | trim %}
+      {% set ns = namespace(found=false) %}
+      {% for state in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
+        {% set title = state_attr(state.entity_id, 'title') | default('', true) | lower %}
+        {% if state_attr(state.entity_id, 'checklist_id') and (title == search_name or search_name in title) %}
+          {% set ns.found = true %}
+        {% endif %}
+      {% endfor %}
+      {% if (item | default('') | string | trim) == '' %}What should I add?{% elif search_name and ns.found %}Added {{ item }} to {{ list_name }}{% else %}Sorry, I could not find a list called {{ list_name | default('') }}{% endif %}
 
 JotTickCreateNote:
   action:
-    - service: jottick.create_note
+    - action: jottick.create_note
       data:
         title: "{{ title }}"
         content: "{{ content | default('') }}"
@@ -43,7 +52,7 @@ JotTickCreateNote:
 
 SetReminder:
   action:
-    - service: script.jottick_set_reminder
+    - action: script.jottick_set_reminder
       data:
         task: "{{ task }}"
         target: "{{ target | default('me') }}"
@@ -76,3 +85,75 @@ SetReminder:
       {% else %}
         OK, reminder set for {{ clean_task }}
       {% endif %}
+
+JotTickSetTaskStatus:
+  action:
+    - variables:
+        target_status: "{{ task_status | default('todo') }}"
+        list_query: "{{ task_list | default('') | lower | trim }}"
+        item_query: "{{ task_item | default('') | lower | trim }}"
+        match: >
+          {% set ns = namespace(task_id='', index='', text='') %}
+          {% if list_query and item_query %}
+            {% for state in integration_entities('jottick') | select('match', 'sensor[.]jottick_task_') | expand %}
+              {% set title = state_attr(state.entity_id, 'title') | default('', true) | lower %}
+              {% if not ns.task_id and (title == list_query or list_query in title) %}
+                {% for item in state_attr(state.entity_id, 'flat_items') or [] %}
+                  {% if not ns.index and (item.text | default('') | lower == item_query or item_query in (item.text | default('') | lower)) %}
+                    {% set ns.task_id = state_attr(state.entity_id, 'task_id') %}
+                    {% set ns.index = item.index_path %}
+                    {% set ns.text = item.text %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+          {{ {'task_id': ns.task_id, 'index': ns.index, 'text': ns.text} }}
+    - if: "{{ match.task_id != '' }}"
+      then:
+        - action: jottick.update_task_item_status
+          data:
+            task_id: "{{ match.task_id }}"
+            item_index: "{{ match.index }}"
+            status: "{{ target_status }}"
+    - stop: ""
+      response_variable: match
+  speech:
+    text: >
+      {% if action_response.task_id | default('') %}Moved {{ action_response.text }} to {{ task_status | default('todo') | replace('_', ' ') | replace('todo', 'to do') }}{% else %}Sorry, I could not find {{ task_item | default('that task') }} in {{ task_list | default('that task list') }}{% endif %}
+
+JotTickCompleteTask:
+  action:
+    - variables:
+        target_status: "completed"
+        list_query: "{{ task_list | default('') | lower | trim }}"
+        item_query: "{{ task_item | default('') | lower | trim }}"
+        match: >
+          {% set ns = namespace(task_id='', index='', text='') %}
+          {% if list_query and item_query %}
+            {% for state in integration_entities('jottick') | select('match', 'sensor[.]jottick_task_') | expand %}
+              {% set title = state_attr(state.entity_id, 'title') | default('', true) | lower %}
+              {% if not ns.task_id and (title == list_query or list_query in title) %}
+                {% for item in state_attr(state.entity_id, 'flat_items') or [] %}
+                  {% if not ns.index and (item.text | default('') | lower == item_query or item_query in (item.text | default('') | lower)) %}
+                    {% set ns.task_id = state_attr(state.entity_id, 'task_id') %}
+                    {% set ns.index = item.index_path %}
+                    {% set ns.text = item.text %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+          {{ {'task_id': ns.task_id, 'index': ns.index, 'text': ns.text} }}
+    - if: "{{ match.task_id != '' }}"
+      then:
+        - action: jottick.update_task_item_status
+          data:
+            task_id: "{{ match.task_id }}"
+            item_index: "{{ match.index }}"
+            status: "{{ target_status }}"
+    - stop: ""
+      response_variable: match
+  speech:
+    text: >
+      {% if action_response.task_id | default('') %}Completed {{ action_response.text }}{% else %}Sorry, I could not find {{ task_item | default('that task') }} in {{ task_list | default('that task list') }}{% endif %}

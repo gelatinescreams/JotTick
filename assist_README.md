@@ -40,7 +40,7 @@
 
 **Create note:**
 - "(Thought) why do I always have to get the milk?"
-*this creates a note titled thought-DATETIME with your content
+*this creates a note titled Thought with the date and time, containing your content
 - "Make a note called meeting notes"
 - "Create a new note called ideas content check the garage"
 - "New note reminder content pick up kids at 3"
@@ -106,6 +106,7 @@ Open Assist and try:
 - Check the exact name in your dashboard
 
 **Command not recognized**
+- If your Assist pipeline uses an AI conversation agent (OpenAI, Claude, Ollama and others), turn on "Prefer handling commands locally" in Settings → Voice assistants, otherwise the AI answers instead of JotTick
 - Make sure custom_sentences folder is in the right place
 - Restart HA completely
 - Check Developer Tools > Assist for sentence testing

@@ -6,18 +6,23 @@ import shutil
 import json
 import copy
 import re
+import html
 import aiohttp
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, timezone
 from zoneinfo import ZoneInfo
 from typing import Any, Optional
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.helpers.http import KEY_HASS
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
 
@@ -26,8 +31,16 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.CALENDAR]
 
 IMAGES_DIR = "www/community/jottick/images"
-CALENDAR_DIR = "www/community/jottick/calendar"
+CALENDAR_DIR = "jottick/calendar"
+LEGACY_CALENDAR_DIR = "www/community/jottick/calendar"
 POINTS_DIR = "www/community/jottick/points"
+
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
+MIME_TO_EXT = {"jpeg": ".jpg", "jpg": ".jpg", "png": ".png", "gif": ".gif", "webp": ".webp", "bmp": ".bmp"}
+MAX_ICAL_SIZE = 10 * 1024 * 1024
+MAX_RRULE_ITERATIONS = 2000
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_TAG_RE = re.compile(r"<[^>]*>")
 
 
 def generate_id() -> str:
@@ -35,7 +48,64 @@ def generate_id() -> str:
 
 
 def now_iso() -> str:
-    return datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def validate_id(value, label: str = "id") -> str:
+    if not isinstance(value, str) or not _SAFE_ID_RE.match(value):
+        raise ValueError(f"Invalid {label}")
+    return value
+
+
+def safe_filename_stem(value: str, default: str = "jottick_calendar") -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", value or "")[:64]
+    return cleaned or default
+
+
+def looks_like_image(data: bytes) -> bool:
+    return (
+        data[:3] == b"\xff\xd8\xff"
+        or data[:8] == b"\x89PNG\r\n\x1a\n"
+        or data[:6] in (b"GIF87a", b"GIF89a")
+        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+        or data[:2] == b"BM"
+    )
+
+
+def strip_markup(text: str) -> str:
+    if not text:
+        return text
+    text = html.unescape(_TAG_RE.sub("", text))
+    return text.replace("<", "").replace(">", "")
+
+
+async def fetch_ical(hass, url: str) -> str:
+    if not isinstance(url, str) or not url.lower().startswith(("http://", "https://", "webcal://")):
+        raise ValueError("iCal URL must start with http://, https:// or webcal://")
+    if url.lower().startswith("webcal://"):
+        url = "https://" + url[len("webcal://"):]
+    session = async_get_clientsession(hass)
+    async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as response:
+        if response.status != 200:
+            raise ValueError(f"Failed to fetch iCal: HTTP {response.status}")
+        if response.content_length and response.content_length > MAX_ICAL_SIZE:
+            raise ValueError("iCal file is too large (10MB max)")
+        chunks = []
+        size = 0
+        async for chunk in response.content.iter_chunked(65536):
+            size += len(chunk)
+            if size > MAX_ICAL_SIZE:
+                raise ValueError("iCal file is too large (10MB max)")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        return raw.decode(response.get_encoding() if response.charset else "utf-8", errors="replace")
+
+
+def get_active_coordinator(hass):
+    for entry_data in hass.data.get(DOMAIN, {}).values():
+        if isinstance(entry_data, dict) and "coordinator" in entry_data:
+            return entry_data["coordinator"]
+    return None
 
 
 def parse_ical_datetime(dt_value) -> tuple:
@@ -79,305 +149,205 @@ def format_ical_datetime(date_str: str, time_str: str = None) -> str:
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024
 
 
-class JotTickUploadView(HomeAssistantView):
-    url = "/api/jottick/upload"
-    name = "api:jottick:upload"
+async def _read_upload(request, id_field: str):
+    reader = await request.multipart()
+    fields = {}
+    content = None
+    filename = None
+    while True:
+        part = await reader.next()
+        if part is None:
+            break
+        if part.name == "file":
+            filename = part.filename or ""
+            chunks = []
+            size = 0
+            while True:
+                chunk = await part.read_chunk(256 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_UPLOAD_SIZE:
+                    raise ValueError(f"File too large. Maximum size is {MAX_UPLOAD_SIZE // (1024 * 1024)}MB")
+                chunks.append(chunk)
+            content = b"".join(chunks)
+        elif part.name:
+            fields[part.name] = (await part.text())[:256]
+
+    item_id = fields.get(id_field)
+    if not item_id:
+        raise ValueError(f"{id_field} required")
+    validate_id(item_id, id_field)
+    if content is None:
+        raise ValueError("file required")
+
+    ext = os.path.splitext(filename)[1].lower() or ".jpg"
+    if ext not in ALLOWED_IMAGE_EXTENSIONS or not looks_like_image(content):
+        raise ValueError("Invalid file type")
+    if ext == ".jpeg":
+        ext = ".jpg"
+    return item_id, content, ext
+
+
+def _write_file(directory: str, name: str, content: bytes) -> None:
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, name), "wb") as f:
+        f.write(content)
+
+
+class _JotTickView(HomeAssistantView):
     requires_auth = True
 
-    def __init__(self, coordinator):
-        self.coordinator = coordinator
+    @staticmethod
+    def _coordinator(request):
+        coordinator = get_active_coordinator(request.app[KEY_HASS])
+        if coordinator is None:
+            raise ValueError("JotTick is not loaded")
+        return coordinator
+
+
+class JotTickUploadView(_JotTickView):
+    url = "/api/jottick/upload"
+    name = "api:jottick:upload"
 
     async def post(self, request):
         try:
-            data = await request.post()
+            coordinator = self._coordinator(request)
+            note_id, content, ext = await _read_upload(request, "note_id")
+            note = coordinator._get_note(note_id)
+            if note is None:
+                return web.json_response({"success": False, "error": "Note not found"}, status=404)
 
-            note_id = data.get('note_id')
-            if not note_id:
-                return web.json_response({"success": False, "error": "note_id required"}, status=400)
-
-            file_field = data.get('file')
-            if not file_field:
-                return web.json_response({"success": False, "error": "file required"}, status=400)
-
-            filename = file_field.filename
-            content = file_field.file.read()
-
-            if len(content) > MAX_UPLOAD_SIZE:
-                return web.json_response({"success": False, "error": f"File too large. Maximum size is {MAX_UPLOAD_SIZE // (1024*1024)}MB"}, status=400)
-
-            ext = os.path.splitext(filename)[1].lower() or '.jpg'
-            allowed_extensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
-            if ext not in allowed_extensions:
-                return web.json_response({"success": False, "error": "Invalid file type"}, status=400)
-            
             image_id = generate_id()[:8]
             safe_filename = f"{note_id}_{image_id}{ext}"
-            
-            images_path = self.coordinator.hass.config.path(IMAGES_DIR)
-            if not os.path.exists(images_path):
-                os.makedirs(images_path, exist_ok=True)
-            
-            file_path = os.path.join(images_path, safe_filename)
-            
-            def write_file():
-                with open(file_path, 'wb') as f:
-                    f.write(content)
-            
-            await self.coordinator.hass.async_add_executor_job(write_file)
-            
-            image_url = f"/local/community/jottick/images/{safe_filename}"
+            images_path = coordinator.hass.config.path(IMAGES_DIR)
+            await coordinator.hass.async_add_executor_job(_write_file, images_path, safe_filename, content)
+
             image_record = {
                 "id": image_id,
                 "filename": safe_filename,
-                "url": image_url,
+                "url": f"/local/community/jottick/images/{safe_filename}",
                 "caption": "",
-                "addedAt": now_iso()
+                "addedAt": now_iso(),
             }
-            
-            for note in self.coordinator._data["notes"]:
-                if note["id"] == note_id:
-                    if "images" not in note:
-                        note["images"] = []
-                    note["images"].append(image_record)
-                    note["updatedAt"] = now_iso()
-                    break
-            
-            await self.coordinator.async_save()
-            await self.coordinator.async_request_refresh()
-            
-            return web.json_response({
-                "success": True,
-                "image": image_record
-            })
-            
+            note.setdefault("images", []).append(image_record)
+            note["updatedAt"] = now_iso()
+            await coordinator.async_save()
+
+            return web.json_response({"success": True, "image": image_record})
+
+        except ValueError as e:
+            return web.json_response({"success": False, "error": str(e)}, status=400)
         except Exception as e:
-            _LOGGER.error(f"Upload error: {e}")
-            return web.json_response({"success": False, "error": str(e)}, status=500)
+            _LOGGER.exception("Upload error")
+            return web.json_response({"success": False, "error": "Upload failed"}, status=500)
 
 
-class JotTickDeleteImageView(HomeAssistantView):
+class JotTickDeleteImageView(_JotTickView):
     url = "/api/jottick/delete-image"
     name = "api:jottick:delete_image"
-    requires_auth = True
-    
-    def __init__(self, coordinator):
-        self.coordinator = coordinator
-    
+
     async def post(self, request):
         try:
+            coordinator = self._coordinator(request)
             data = await request.json()
-            note_id = data.get('note_id')
-            image_id = data.get('image_id')
-            
+            note_id = data.get("note_id")
+            image_id = data.get("image_id")
             if not note_id or not image_id:
                 return web.json_response({"success": False, "error": "note_id and image_id required"}, status=400)
-            
-            for note in self.coordinator._data["notes"]:
-                if note["id"] == note_id:
-                    if "images" not in note:
-                        return web.json_response({"success": False, "error": "No images"}, status=404)
-                    
-                    for img in note["images"]:
-                        if img["id"] == image_id:
-                            file_path = self.coordinator.hass.config.path(IMAGES_DIR, img["filename"])
-                            if os.path.exists(file_path):
-                                await self.coordinator.hass.async_add_executor_job(os.remove, file_path)
-                            
-                            note["images"].remove(img)
-                            note["updatedAt"] = now_iso()
-                            
-                            await self.coordinator.async_save()
-                            await self.coordinator.async_request_refresh()
-                            
-                            return web.json_response({"success": True})
-                    
-                    return web.json_response({"success": False, "error": "Image not found"}, status=404)
-            
-            return web.json_response({"success": False, "error": "Note not found"}, status=404)
-            
-        except Exception as e:
-            _LOGGER.error(f"Delete image error: {e}")
-            return web.json_response({"success": False, "error": str(e)}, status=500)
+            await coordinator.delete_note_image(note_id, image_id)
+            return web.json_response({"success": True})
+        except ValueError as e:
+            return web.json_response({"success": False, "error": str(e)}, status=404)
+        except Exception:
+            _LOGGER.exception("Delete image error")
+            return web.json_response({"success": False, "error": "Delete failed"}, status=500)
 
 
-class JotTickCalendarExportView(HomeAssistantView):
+class JotTickCalendarExportView(_JotTickView):
     url = "/api/jottick/calendar/{filename}.ics"
     name = "api:jottick:calendar_export"
-    requires_auth = True
-
-    def __init__(self, coordinator):
-        self.coordinator = coordinator
 
     async def get(self, request, filename):
         try:
-            safe_filename = re.sub(r'[^a-zA-Z0-9_-]', '', filename)
-            if not safe_filename:
-                safe_filename = "jottick_calendar"
-
-            calendar_path = self.coordinator.hass.config.path(CALENDAR_DIR)
-            file_path = os.path.join(calendar_path, f"{safe_filename}.ics")
-
-            resolved_path = os.path.realpath(file_path)
-            resolved_calendar_path = os.path.realpath(calendar_path)
-            if not resolved_path.startswith(resolved_calendar_path):
-                return web.Response(text="Invalid filename", status=400)
-
-            if not os.path.exists(file_path):
-                await self.coordinator.export_ical(filename=safe_filename)
+            coordinator = self._coordinator(request)
+            safe_name = safe_filename_stem(filename)
+            calendar_path = coordinator.hass.config.path(CALENDAR_DIR)
+            file_path = os.path.join(calendar_path, f"{safe_name}.ics")
 
             def read_file():
-                with open(file_path, 'r', encoding='utf-8') as f:
+                if not os.path.exists(file_path):
+                    return None
+                with open(file_path, "r", encoding="utf-8") as f:
                     return f.read()
 
-            content = await self.coordinator.hass.async_add_executor_job(read_file)
+            content = await coordinator.hass.async_add_executor_job(read_file)
+            if content is None:
+                await coordinator.export_ical(filename=safe_name)
+                content = await coordinator.hass.async_add_executor_job(read_file)
 
             return web.Response(
-                text=content,
-                content_type="text/calendar; charset=utf-8",
-                headers={
-                    "Content-Disposition": f'attachment; filename="{safe_filename}.ics"'
-                }
+                text=content or "",
+                content_type="text/calendar",
+                charset="utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{safe_name}.ics"'},
             )
+        except Exception:
+            _LOGGER.exception("Calendar export error")
+            return web.Response(text="Calendar export failed", status=500)
 
-        except Exception as e:
-            _LOGGER.error(f"Calendar export error: {e}")
-            return web.Response(text=f"Error: {e}", status=500)
+
+class _JotTickPointsImageView(_JotTickView):
+    id_field = ""
+    prefix = ""
+    collection = ""
+    event = ""
+
+    async def post(self, request):
+        try:
+            coordinator = self._coordinator(request)
+            item_id, content, ext = await _read_upload(request, self.id_field)
+            target = next(
+                (x for x in coordinator._data.get(self.collection, []) if x.get("id") == item_id),
+                None,
+            )
+            if target is None:
+                return web.json_response({"success": False, "error": "Not found"}, status=404)
+
+            safe_filename = f"{self.prefix}_{item_id}{ext}"
+            points_path = coordinator.hass.config.path(POINTS_DIR)
+            await coordinator.hass.async_add_executor_job(_write_file, points_path, safe_filename, content)
+
+            image_url = f"/local/community/jottick/points/{safe_filename}?v={generate_id()[:6]}"
+            target["image"] = image_url
+            await coordinator.async_save()
+            coordinator.hass.bus.async_fire(self.event, {self.collection.replace("points_", ""): coordinator._data.get(self.collection, [])})
+
+            return web.json_response({"success": True, "image_url": image_url})
+
+        except ValueError as e:
+            return web.json_response({"success": False, "error": str(e)}, status=400)
+        except Exception:
+            _LOGGER.exception("%s upload error", self.prefix)
+            return web.json_response({"success": False, "error": "Upload failed"}, status=500)
 
 
-class JotTickPrizeUploadView(HomeAssistantView):
+class JotTickPrizeUploadView(_JotTickPointsImageView):
     url = "/api/jottick/prize-upload"
     name = "api:jottick:prize_upload"
-    requires_auth = True
-
-    def __init__(self, coordinator):
-        self.coordinator = coordinator
-
-    async def post(self, request):
-        try:
-            data = await request.post()
-
-            prize_id = data.get('prize_id')
-            if not prize_id:
-                return web.json_response({"success": False, "error": "prize_id required"}, status=400)
-
-            file_field = data.get('file')
-            if not file_field:
-                return web.json_response({"success": False, "error": "file required"}, status=400)
-
-            filename = file_field.filename
-            content = file_field.file.read()
-
-            if len(content) > MAX_UPLOAD_SIZE:
-                return web.json_response({"success": False, "error": f"File too large. Maximum size is {MAX_UPLOAD_SIZE // (1024*1024)}MB"}, status=400)
-
-            ext = os.path.splitext(filename)[1].lower() or '.jpg'
-            allowed_extensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
-            if ext not in allowed_extensions:
-                return web.json_response({"success": False, "error": "Invalid file type"}, status=400)
-
-            safe_filename = f"prize_{prize_id}{ext}"
-
-            points_path = self.coordinator.hass.config.path(POINTS_DIR)
-            if not os.path.exists(points_path):
-                os.makedirs(points_path, exist_ok=True)
-
-            file_path = os.path.join(points_path, safe_filename)
-
-            def write_file():
-                with open(file_path, 'wb') as f:
-                    f.write(content)
-
-            await self.coordinator.hass.async_add_executor_job(write_file)
-
-            image_url = f"/local/community/jottick/points/{safe_filename}"
-
-            for prize in self.coordinator._data["points_prizes"]:
-                if prize["id"] == prize_id:
-                    prize["image"] = image_url
-                    break
-
-            await self.coordinator.async_save()
-
-            self.coordinator.hass.bus.async_fire("jottick_points_prizes_update", {
-                "prizes": self.coordinator._data["points_prizes"]
-            })
-
-            return web.json_response({
-                "success": True,
-                "image_url": image_url
-            })
-
-        except Exception as e:
-            _LOGGER.error(f"Prize upload error: {e}")
-            return web.json_response({"success": False, "error": str(e)}, status=500)
+    id_field = "prize_id"
+    prefix = "prize"
+    collection = "points_prizes"
+    event = "jottick_points_prizes_update"
 
 
-class JotTickAchievementUploadView(HomeAssistantView):
+class JotTickAchievementUploadView(_JotTickPointsImageView):
     url = "/api/jottick/achievement-upload"
     name = "api:jottick:achievement_upload"
-    requires_auth = True
-
-    def __init__(self, coordinator):
-        self.coordinator = coordinator
-
-    async def post(self, request):
-        try:
-            data = await request.post()
-
-            achievement_id = data.get('achievement_id')
-            if not achievement_id:
-                return web.json_response({"success": False, "error": "achievement_id required"}, status=400)
-
-            file_field = data.get('file')
-            if not file_field:
-                return web.json_response({"success": False, "error": "file required"}, status=400)
-
-            filename = file_field.filename
-            content = file_field.file.read()
-
-            if len(content) > MAX_UPLOAD_SIZE:
-                return web.json_response({"success": False, "error": f"File too large. Maximum size is {MAX_UPLOAD_SIZE // (1024*1024)}MB"}, status=400)
-
-            ext = os.path.splitext(filename)[1].lower() or '.jpg'
-            allowed_extensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
-            if ext not in allowed_extensions:
-                return web.json_response({"success": False, "error": "Invalid file type"}, status=400)
-
-            safe_filename = f"achievement_{achievement_id}{ext}"
-
-            points_path = self.coordinator.hass.config.path(POINTS_DIR)
-            if not os.path.exists(points_path):
-                os.makedirs(points_path, exist_ok=True)
-
-            file_path = os.path.join(points_path, safe_filename)
-
-            def write_file():
-                with open(file_path, 'wb') as f:
-                    f.write(content)
-
-            await self.coordinator.hass.async_add_executor_job(write_file)
-
-            image_url = f"/local/community/jottick/points/{safe_filename}"
-
-            for achievement in self.coordinator._data.get("achievements", []):
-                if achievement["id"] == achievement_id:
-                    achievement["image"] = image_url
-                    break
-
-            await self.coordinator.async_save()
-
-            self.coordinator.hass.bus.async_fire("jottick_achievements_update", {
-                "achievements": self.coordinator._data.get("achievements", [])
-            })
-
-            return web.json_response({
-                "success": True,
-                "image_url": image_url
-            })
-
-        except Exception as e:
-            _LOGGER.error(f"Achievement upload error: {e}")
-            return web.json_response({"success": False, "error": str(e)}, status=500)
+    id_field = "achievement_id"
+    prefix = "achievement"
+    collection = "achievements"
+    event = "jottick_achievements_update"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -405,17 +375,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if "user_achievements" not in stored_data:
         stored_data["user_achievements"] = {}
 
-    images_path = hass.config.path(IMAGES_DIR)
-    if not os.path.exists(images_path):
-        os.makedirs(images_path, exist_ok=True)
+    def prepare_dirs():
+        for rel in (IMAGES_DIR, CALENDAR_DIR, POINTS_DIR):
+            os.makedirs(hass.config.path(rel), exist_ok=True)
+        legacy = hass.config.path(LEGACY_CALENDAR_DIR)
+        if os.path.isdir(legacy):
+            for name in os.listdir(legacy):
+                if name.endswith(".ics"):
+                    try:
+                        os.remove(os.path.join(legacy, name))
+                    except OSError as err:
+                        _LOGGER.warning("Could not remove legacy export %s: %s", name, err)
 
-    calendar_path = hass.config.path(CALENDAR_DIR)
-    if not os.path.exists(calendar_path):
-        os.makedirs(calendar_path, exist_ok=True)
-
-    points_path = hass.config.path(POINTS_DIR)
-    if not os.path.exists(points_path):
-        os.makedirs(points_path, exist_ok=True)
+    await hass.async_add_executor_job(prepare_dirs)
 
     coordinator = JotTickCoordinator(hass, store, stored_data)
 
@@ -425,29 +397,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "coordinator": coordinator,
     }
 
-    hass.http.register_view(JotTickUploadView(coordinator))
-    hass.http.register_view(JotTickDeleteImageView(coordinator))
-    hass.http.register_view(JotTickCalendarExportView(coordinator))
-    hass.http.register_view(JotTickPrizeUploadView(coordinator))
-    hass.http.register_view(JotTickAchievementUploadView(coordinator))
-    
+    if not hass.data[DOMAIN].get("_views_registered"):
+        hass.http.register_view(JotTickUploadView())
+        hass.http.register_view(JotTickDeleteImageView())
+        hass.http.register_view(JotTickCalendarExportView())
+        hass.http.register_view(JotTickPrizeUploadView())
+        hass.http.register_view(JotTickAchievementUploadView())
+        hass.data[DOMAIN]["_views_registered"] = True
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_setup_services(hass, entry.entry_id)
-    
+
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
+        entry_data = hass.data[DOMAIN].pop(entry.entry_id)
+        await entry_data["coordinator"].async_flush()
+        if get_active_coordinator(hass) is None:
+            for service in list(hass.services.async_services_for_domain(DOMAIN)):
+                hass.services.async_remove(DOMAIN, service)
     return unload_ok
 
 
 class JotTickCoordinator(DataUpdateCoordinator):
 
     def __init__(self, hass: HomeAssistant, store: Store, initial_data: dict):
-        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=timedelta(seconds=30))
+        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=timedelta(minutes=5))
         self.store = store
         self._data = initial_data
         self._note_index = {}
@@ -519,12 +497,45 @@ class JotTickCoordinator(DataUpdateCoordinator):
         return self._format_data()
 
     async def async_save(self):
-        await self.store.async_save(self._data)
+        self.store.async_delay_save(lambda: self._data, 1)
         self._rebuild_indexes()
         self.data = self._format_data()
         self.async_set_updated_data(self.data)
-        
+
+    async def async_flush(self):
+        await self.store.async_save(self._data)
+
+
+    async def _remove_unreferenced_images(self, images: list) -> None:
+        in_use = {
+            img.get("filename")
+            for note in self._data.get("notes", [])
+            for img in note.get("images", [])
+        }
+        images_path = os.path.realpath(self.hass.config.path(IMAGES_DIR))
+        paths = []
+        for img in images:
+            name = os.path.basename(img.get("filename") or "")
+            if name and name not in in_use:
+                paths.append(os.path.join(images_path, name))
+
+        def remove_files():
+            for path in paths:
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+                except OSError as err:
+                    _LOGGER.error("Failed to delete image %s: %s", path, err)
+
+        if paths:
+            await self.hass.async_add_executor_job(remove_files)
+
     async def create_note(self, title: str, content: str = "", note_id: str = None) -> dict:
+        if note_id:
+            validate_id(note_id, "note_id")
+            if self._get_note(note_id):
+                raise ValueError(f"Note {note_id} already exists")
         note = {
             "id": note_id if note_id else generate_id(),
             "title": title,
@@ -552,17 +563,8 @@ class JotTickCoordinator(DataUpdateCoordinator):
     async def delete_note(self, note_id: str) -> bool:
         for i, note in enumerate(self._data["notes"]):
             if note["id"] == note_id:
-                images = note.get("images", [])
-                images_path = self.hass.config.path(IMAGES_DIR)
-                for img in images:
-                    img_file = os.path.join(images_path, img.get("filename", ""))
-                    if os.path.exists(img_file):
-                        try:
-                            os.remove(img_file)
-                        except Exception as e:
-                            _LOGGER.error(f"Failed to delete image {img_file}: {e}")
-                
                 del self._data["notes"][i]
+                await self._remove_unreferenced_images(note.get("images", []))
                 await self.async_save()
                 return True
         raise ValueError(f"Note {note_id} not found")
@@ -575,53 +577,39 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 
                 image_id = generate_id()[:8]
                 
+                validate_id(note_id, "note_id")
+                if not isinstance(image_data, str) or not image_data:
+                    raise ValueError("image_data required")
+                if len(image_data) > MAX_UPLOAD_SIZE * 4 // 3 + 1024:
+                    raise ValueError("Image too large")
+
                 ext = ".jpg"
                 if image_data.startswith("data:"):
-                    mime_part = image_data.split(";")[0]  
+                    mime_part = image_data.split(";")[0]
                     if "/" in mime_part:
-                        mime_type = mime_part.split("/")[1]
-                        ext_map = {
-                            "jpeg": ".jpg",
-                            "jpg": ".jpg",
-                            "png": ".png",
-                            "gif": ".gif",
-                            "webp": ".webp",
-                            "bmp": ".bmp",
-                        }
-                        ext = ext_map.get(mime_type.lower(), ".jpg")
+                        ext = MIME_TO_EXT.get(mime_part.split("/")[1].lower(), "")
                 elif filename:
-                    _, file_ext = os.path.splitext(filename)
-                    if file_ext:
-                        ext = file_ext.lower()
-                
+                    ext = os.path.splitext(filename)[1].lower() or ".jpg"
+                if ext == ".jpeg":
+                    ext = ".jpg"
+                if ext not in ALLOWED_IMAGE_EXTENSIONS:
+                    raise ValueError("Invalid image type")
+
                 safe_filename = f"{note_id}_{image_id}{ext}"
-                
                 images_path = self.hass.config.path(IMAGES_DIR)
-                if not os.path.exists(images_path):
-                    os.makedirs(images_path, exist_ok=True)
-                
-                file_path = os.path.join(images_path, safe_filename)
-                
+
                 try:
-                    base64_data = image_data
-                    if "," in base64_data:
-                        base64_data = base64_data.split(",")[1]
-                    
+                    base64_data = image_data.split(",", 1)[1] if "," in image_data else image_data
                     padding = 4 - len(base64_data) % 4
                     if padding != 4:
                         base64_data += "=" * padding
-                    
                     image_bytes = base64.b64decode(base64_data)
-                    
-                    def write_file():
-                        with open(file_path, "wb") as f:
-                            f.write(image_bytes)
-                    
-                    await self.hass.async_add_executor_job(write_file)
-                    
-                except Exception as e:
-                    _LOGGER.error(f"Failed to save image: {e}")
-                    raise ValueError(f"Failed to save image: {e}")
+                except (ValueError, TypeError) as e:
+                    raise ValueError(f"Invalid image data: {e}") from e
+                if not looks_like_image(image_bytes):
+                    raise ValueError("Invalid image data")
+
+                await self.hass.async_add_executor_job(_write_file, images_path, safe_filename, image_bytes)
                 
                 image_record = {
                     "id": image_id,
@@ -644,31 +632,38 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 if "images" not in note:
                     note["images"] = []
                 
-                if not os.path.exists(source_path):
-                    raise ValueError(f"Source file not found: {source_path}")
-                
-                image_id = generate_id()[:8]
-                _, ext = os.path.splitext(source_path)
-                if not ext:
+                validate_id(note_id, "note_id")
+                if not isinstance(source_path, str) or not source_path:
+                    raise ValueError("source_path required")
+                if not self.hass.config.is_allowed_path(source_path):
+                    raise ValueError("source_path is not in an allowed directory (allowlist_external_dirs)")
+
+                ext = os.path.splitext(source_path)[1].lower()
+                if ext == ".jpeg":
                     ext = ".jpg"
-                
+                if ext not in ALLOWED_IMAGE_EXTENSIONS:
+                    raise ValueError("Invalid image type")
+
+                image_id = generate_id()[:8]
                 safe_filename = f"{note_id}_{image_id}{ext}"
-                
                 images_path = self.hass.config.path(IMAGES_DIR)
-                if not os.path.exists(images_path):
+
+                def copy_file():
+                    if not os.path.isfile(source_path):
+                        raise ValueError("Source file not found")
+                    if os.path.getsize(source_path) > MAX_UPLOAD_SIZE:
+                        raise ValueError("Image too large")
+                    with open(source_path, "rb") as f:
+                        head = f.read(16)
+                    if not looks_like_image(head):
+                        raise ValueError("Invalid image data")
                     os.makedirs(images_path, exist_ok=True)
-                
-                dest_path = os.path.join(images_path, safe_filename)
-                
+                    shutil.copyfile(source_path, os.path.join(images_path, safe_filename))
+
                 try:
-                    def copy_file():
-                        shutil.copy2(source_path, dest_path)
-                    
                     await self.hass.async_add_executor_job(copy_file)
-                    
-                except Exception as e:
-                    _LOGGER.error(f"Failed to copy image: {e}")
-                    raise ValueError(f"Failed to copy image: {e}")
+                except OSError as e:
+                    raise ValueError(f"Failed to copy image: {e}") from e
                 
                 image_record = {
                     "id": image_id,
@@ -691,17 +686,8 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 images = note.get("images", [])
                 for i, img in enumerate(images):
                     if img["id"] == image_id:
-                        images_path = self.hass.config.path(IMAGES_DIR)
-                        img_file = os.path.join(images_path, img["filename"])
-                        if os.path.exists(img_file):
-                            try:
-                                def delete_file():
-                                    os.remove(img_file)
-                                await self.hass.async_add_executor_job(delete_file)
-                            except Exception as e:
-                                _LOGGER.error(f"Failed to delete image file: {e}")
-                        
                         del images[i]
+                        await self._remove_unreferenced_images([img])
                         note["updatedAt"] = now_iso()
                         await self.async_save()
                         return True
@@ -976,8 +962,8 @@ class JotTickCoordinator(DataUpdateCoordinator):
                     new_order = [items[int(i)] for i in item_indices]
                 except (IndexError, ValueError) as e:
                     raise ValueError(f"Invalid item indices: {e}")
-                if len(new_order) != len(items):
-                    raise ValueError("Must provide all item indices")
+                if sorted(int(i) for i in item_indices) != list(range(len(items))):
+                    raise ValueError("Item indices must list every item exactly once")
                 checklist["items"] = new_order
                 checklist["updatedAt"] = now_iso()
                 await self.async_save()
@@ -1214,8 +1200,8 @@ class JotTickCoordinator(DataUpdateCoordinator):
                     new_order = [items[int(i)] for i in item_indices]
                 except (IndexError, ValueError) as e:
                     raise ValueError(f"Invalid item indices: {e}")
-                if len(new_order) != len(items):
-                    raise ValueError("Must provide all item indices")
+                if sorted(int(i) for i in item_indices) != list(range(len(items))):
+                    raise ValueError("Item indices must list every item exactly once")
                 task["items"] = new_order
                 task["updatedAt"] = now_iso()
                 await self.async_save()
@@ -1864,6 +1850,26 @@ class JotTickCoordinator(DataUpdateCoordinator):
 
         raise ValueError(f"User does not have this achievement")
 
+    async def clear_points_data(self, scope: str) -> None:
+        scopes = {
+            "users": ("points_users", {}, "jottick_points_users_update", "users"),
+            "history": ("points_history", [], "jottick_points_history_update", "history"),
+            "prizes": ("points_prizes", [], "jottick_points_prizes_update", "prizes"),
+            "achievements": ("achievements", [], "jottick_achievements_update", "achievements"),
+            "user_achievements": ("user_achievements", {}, "jottick_user_achievements_update", "user_achievements"),
+        }
+        if scope not in scopes:
+            raise ValueError(f"Unknown scope: {scope}")
+        key, empty, event, field = scopes[scope]
+        self._data[key] = copy.deepcopy(empty)
+        if scope == "users":
+            self._data["user_achievements"] = {}
+            self._data["points_admins"] = []
+            self.hass.bus.async_fire("jottick_user_achievements_update", {"user_achievements": {}})
+            self.hass.bus.async_fire("jottick_points_admins_update", {"admins": []})
+        await self.async_save()
+        self.hass.bus.async_fire(event, {field: copy.deepcopy(empty)})
+
     async def check_auto_achievements(self, user_id: str) -> list:
         if user_id not in self._data.get("points_users", {}):
             return []
@@ -1909,18 +1915,13 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 if source["url"] == url:
                     raise ValueError(f"iCal source already imported: {url}")
             
-            async with aiohttp.ClientSession() as session:
-                async with session.get(url, timeout=30) as response:
-                    if response.status != 200:
-                        raise ValueError(f"Failed to fetch iCal: HTTP {response.status}")
-                    ical_data = await response.text()
-            
-            events = self._parse_ical_data(ical_data, url)
+            ical_data = await fetch_ical(self.hass, url)
+            events = await self.hass.async_add_executor_job(self._parse_ical_data, ical_data, url)
             
             source_record = {
                 "id": generate_id()[:8],
                 "url": url,
-                "name": name or url.split("/")[-1].replace(".ics", ""),
+                "name": strip_markup(name or url.split("/")[-1].replace(".ics", ""))[:100] or "Imported",
                 "auto_refresh": auto_refresh,
                 "last_refresh": now_iso(),
                 "event_count": len(events),
@@ -1945,12 +1946,9 @@ class JotTickCoordinator(DataUpdateCoordinator):
 
             return source_record
             
-        except aiohttp.ClientError as e:
-            _LOGGER.error(f"Failed to fetch iCal: {e}")
-            raise ValueError(f"Failed to fetch iCal: {e}")
-        except Exception as e:
-            _LOGGER.error(f"Failed to import iCal: {e}")
-            raise
+        except (aiohttp.ClientError, TimeoutError) as e:
+            _LOGGER.error("Failed to fetch iCal: %s", e)
+            raise ValueError(f"Failed to fetch iCal: {e}") from e
 
     def _parse_ical_datetime(self, dt_line: str, event_data: str) -> tuple:
         date_str = None
@@ -2058,7 +2056,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                     parts = title.split(':')
                     if len(parts) > 1 and '=' in parts[0]:
                         title = ':'.join(parts[1:])
-                event["title"] = title.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ").replace("\\\\", "\\")
+                event["title"] = strip_markup(title.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ").replace("\\\\", "\\"))[:300]
             else:
                 event["title"] = "Untitled Event"
 
@@ -2069,7 +2067,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                     parts = desc.split(':')
                     if len(parts) > 1 and '=' in parts[0]:
                         desc = ':'.join(parts[1:])
-                event["description"] = desc.replace("\\n", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+                event["description"] = strip_markup(desc.replace("\\n", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\"))[:2000]
 
             dtstart_match = re.search(r'^(DTSTART[^:\n]*:\S+)$', event_data, re.MULTILINE)
             if dtstart_match:
@@ -2129,7 +2127,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                     parts = loc.split(':')
                     if len(parts) > 1 and '=' in parts[0]:
                         loc = ':'.join(parts[1:])
-                event["location"] = loc.replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+                event["location"] = strip_markup(loc.replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\"))[:300]
 
             rrule_match = re.search(r'^RRULE:(.+?)$', event_data, re.MULTILINE)
             if rrule_match:
@@ -2152,7 +2150,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                     parts = cats.split(':')
                     if len(parts) > 1 and '=' in parts[0]:
                         cats = ':'.join(parts[1:])
-                event["categories"] = [c.strip() for c in cats.split(',')]
+                event["categories"] = [strip_markup(c.strip())[:50] for c in cats.split(',')][:20]
 
             if "date" in event:
                 events.append(event)
@@ -2173,7 +2171,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
 
             freq = rrule_parts.get('FREQ', 'DAILY')
             count = int(rrule_parts.get('COUNT', max_instances))
-            interval = int(rrule_parts.get('INTERVAL', 1))
+            interval = max(1, int(rrule_parts.get('INTERVAL', 1)))
             until = rrule_parts.get('UNTIL')
             byday = rrule_parts.get('BYDAY', '').split(',') if 'BYDAY' in rrule_parts else []
 
@@ -2181,6 +2179,12 @@ class JotTickCoordinator(DataUpdateCoordinator):
 
             base_date = datetime.strptime(base_event["date"], "%Y-%m-%d")
             base_time = base_event.get("time")
+            span = timedelta(0)
+            if base_event.get("end_date"):
+                try:
+                    span = datetime.strptime(base_event["end_date"], "%Y-%m-%d") - base_date
+                except ValueError:
+                    span = timedelta(0)
 
             until_date = None
             if until:
@@ -2196,8 +2200,10 @@ class JotTickCoordinator(DataUpdateCoordinator):
 
             current_date = base_date
             generated = 0
+            iterations = 0
 
-            while generated < count:
+            while generated < count and iterations < MAX_RRULE_ITERATIONS:
+                iterations += 1
                 if until_date and current_date > until_date:
                     break
 
@@ -2216,6 +2222,8 @@ class JotTickCoordinator(DataUpdateCoordinator):
                                 new_event = base_event.copy()
                                 new_event["id"] = f"imported_{generate_id()[:8]}"
                                 new_event["date"] = event_date.strftime("%Y-%m-%d")
+                                if "end_date" in base_event:
+                                    new_event["end_date"] = (event_date + span).strftime("%Y-%m-%d")
                                 new_event["recurring"] = True
                                 events.append(new_event)
                                 generated += 1
@@ -2225,6 +2233,8 @@ class JotTickCoordinator(DataUpdateCoordinator):
                     new_event = base_event.copy()
                     new_event["id"] = f"imported_{generate_id()[:8]}"
                     new_event["date"] = current_date.strftime("%Y-%m-%d")
+                    if "end_date" in base_event:
+                        new_event["end_date"] = (current_date + span).strftime("%Y-%m-%d")
                     new_event["recurring"] = True
                     events.append(new_event)
                     generated += 1
@@ -2283,25 +2293,13 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 continue
             
             try:
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(source["url"], timeout=30) as response:
-                        if response.status != 200:
-                            results["errors"].append({
-                                "url": source["url"],
-                                "error": f"HTTP {response.status}"
-                            })
-                            for event in self._data.get("imported_events", []):
-                                if event.get("source_url") == source["url"]:
-                                    event["editable"] = True
-                            continue
-                        ical_data = await response.text()
+                ical_data = await fetch_ical(self.hass, source["url"])
+                events = await self.hass.async_add_executor_job(self._parse_ical_data, ical_data, source["url"])
 
                 self._data["imported_events"] = [
                     e for e in self._data.get("imported_events", [])
                     if e.get("source_url") != source["url"]
                 ]
-
-                events = self._parse_ical_data(ical_data, source["url"])
                 self._data["imported_events"].extend(events)
 
                 source["last_refresh"] = now_iso()
@@ -2309,8 +2307,8 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 
                 results["refreshed"] += 1
                 
-            except Exception as e:
-                _LOGGER.error(f"Failed to refresh iCal {source['url']}: {e}")
+            except (ValueError, aiohttp.ClientError, TimeoutError) as e:
+                _LOGGER.error("Failed to refresh iCal %s: %s", source["url"], e)
                 results["errors"].append({
                     "url": source["url"],
                     "error": str(e)
@@ -2347,7 +2345,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
             "X-WR-CALNAME:JotTick Calendar",
         ]
         
-        now_stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        now_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         
         if include_notes:
             for note in self._data.get("notes", []):
@@ -2480,7 +2478,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                             "BEGIN:VEVENT",
                             f"UID:{generate_ical_uid('reminder', item_id)}",
                             f"DTSTAMP:{now_stamp}",
-                            f"DTSTART;VALUE=DATE:{datetime.utcnow().strftime('%Y%m%d')}",
+                            f"DTSTART;VALUE=DATE:{dt_util.now().strftime('%Y%m%d')}",
                             f"SUMMARY:🔔 Reminder: {escape_ical_text(config.get('title', 'Reminder'))}",
                             f"DESCRIPTION:JotTick reminder - {config.get('interval', 'recurring')}",
                             "CATEGORIES:JotTick,Reminder",
@@ -2489,19 +2487,12 @@ class JotTickCoordinator(DataUpdateCoordinator):
         
         lines.append("END:VCALENDAR")
         
+        filename = safe_filename_stem(filename)
         calendar_path = self.hass.config.path(CALENDAR_DIR)
-        if not os.path.exists(calendar_path):
-            os.makedirs(calendar_path, exist_ok=True)
-        
-        file_path = os.path.join(calendar_path, f"{filename}.ics")
-        
-        def write_ical():
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write("\r\n".join(lines))
-        
-        await self.hass.async_add_executor_job(write_ical)
-        
-        return f"/local/community/jottick/calendar/{filename}.ics"
+        content = "\r\n".join(lines).encode("utf-8")
+        await self.hass.async_add_executor_job(_write_file, calendar_path, f"{filename}.ics", content)
+
+        return f"/api/jottick/calendar/{filename}.ics"
 
     def _export_items_due_dates(self, lines: list, items: list, parent: dict, item_type: str, now_stamp: str, prefix: str = ""):
         for i, item in enumerate(items):
@@ -2540,6 +2531,82 @@ class JotTickCoordinator(DataUpdateCoordinator):
             
             if item.get("children"):
                 self._export_items_due_dates(lines, item["children"], parent, item_type, now_stamp, f"{index_path}.")
+
+
+HA_ADMIN_SERVICES = {
+    "add_note_image_from_path",
+    "import_ical",
+    "remove_ical_import",
+    "refresh_ical_imports",
+    "set_points_admins",
+    "add_points_admin",
+    "remove_points_admin",
+}
+POINTS_ADMIN_SERVICES = {
+    "create_points_user",
+    "update_points_user",
+    "delete_points_user",
+    "adjust_user_points",
+    "reset_user_points",
+    "deduct_user_points",
+    "create_prize",
+    "update_prize",
+    "delete_prize",
+    "create_achievement",
+    "update_achievement",
+    "delete_achievement",
+    "award_achievement",
+    "revoke_achievement",
+    "clear_points_data",
+}
+
+
+async def _check_permission(hass, name: str, call: ServiceCall) -> None:
+    if name == "claim_item_points":
+        self_claim = hass.states.get("input_boolean.jottick_points_allow_self_claim")
+        if self_claim is None or self_claim.state != "off":
+            return
+    elif name not in HA_ADMIN_SERVICES and name not in POINTS_ADMIN_SERVICES:
+        return
+    user_id = call.context.user_id
+    if user_id is None:
+        return
+    user = await hass.auth.async_get_user(user_id)
+    if user is not None and user.is_admin:
+        return
+    if name in POINTS_ADMIN_SERVICES or name == "claim_item_points":
+        coordinator = get_active_coordinator(hass)
+        if coordinator is not None:
+            data = coordinator._data
+            for admin_id in data.get("points_admins", []):
+                linked = data.get("points_users", {}).get(admin_id, {}).get("linked_ha_user")
+                if linked and linked == user_id:
+                    return
+    raise Unauthorized(context=call.context)
+
+
+def _to_int(value, label: str, optional: bool = False):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if optional:
+            return None
+        raise ValueError(f"{label} is required")
+    try:
+        return int(float(value))
+    except (TypeError, ValueError) as err:
+        raise ValueError(f"{label} must be a number") from err
+
+
+def _wrap_service(hass, name: str, handler):
+    async def wrapped(call: ServiceCall):
+        await _check_permission(hass, name, call)
+        if get_active_coordinator(hass) is None:
+            raise ServiceValidationError("JotTick is not loaded")
+        try:
+            return await handler(call)
+        except (ValueError, KeyError, TypeError, IndexError) as err:
+            raise ServiceValidationError(f"JotTick {name}: {err}") from err
+
+    return wrapped
 
 
 async def async_setup_services(hass: HomeAssistant, entry_id: str):
@@ -2888,7 +2955,7 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str):
         coordinator = get_coordinator()
         await coordinator.adjust_user_points(
             user_id=call.data.get("user_id"),
-            amount=call.data.get("amount"),
+            amount=_to_int(call.data.get("amount"), "amount"),
             reason=call.data.get("reason", ""),
             admin_id=call.data.get("admin_id"),
         )
@@ -2900,7 +2967,7 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str):
             item_type=call.data.get("item_type"),
             parent_id=call.data.get("parent_id"),
             item_index=str(call.data.get("item_index")),
-            points=call.data.get("points"),
+            points=_to_int(call.data.get("points"), "points", optional=True),
             claimed_by_admin=call.data.get("claimed_by_admin"),
         )
 
@@ -2910,16 +2977,16 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str):
             item_type=call.data.get("item_type"),
             parent_id=call.data.get("parent_id"),
             item_index=str(call.data.get("item_index")),
-            points=call.data.get("points"),
+            points=_to_int(call.data.get("points"), "points", optional=True),
         )
 
     async def handle_create_prize(call: ServiceCall):
         coordinator = get_coordinator()
         await coordinator.create_prize(
             name=call.data.get("name"),
-            cost=call.data.get("cost"),
+            cost=_to_int(call.data.get("cost"), "cost"),
             description=call.data.get("description", ""),
-            quantity=call.data.get("quantity", -1),
+            quantity=_to_int(call.data.get("quantity", -1), "quantity"),
         )
 
     async def handle_update_prize(call: ServiceCall):
@@ -2927,9 +2994,9 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str):
         await coordinator.update_prize(
             prize_id=call.data.get("prize_id"),
             name=call.data.get("name"),
-            cost=call.data.get("cost"),
+            cost=_to_int(call.data.get("cost"), "cost", optional=True),
             description=call.data.get("description"),
-            quantity=call.data.get("quantity"),
+            quantity=_to_int(call.data.get("quantity"), "quantity", optional=True),
         )
 
     async def handle_delete_prize(call: ServiceCall):
@@ -2982,7 +3049,7 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str):
         await coordinator.create_achievement(
             name=call.data.get("name"),
             description=call.data.get("description", ""),
-            points_threshold=call.data.get("points_threshold", 0),
+            points_threshold=_to_int(call.data.get("points_threshold", 0), "points_threshold"),
             achievement_id=call.data.get("achievement_id"),
         )
 
@@ -2992,7 +3059,7 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str):
             achievement_id=call.data.get("achievement_id"),
             name=call.data.get("name"),
             description=call.data.get("description"),
-            points_threshold=call.data.get("points_threshold"),
+            points_threshold=_to_int(call.data.get("points_threshold"), "points_threshold", optional=True),
         )
 
     async def handle_delete_achievement(call: ServiceCall):
@@ -3007,6 +3074,10 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str):
             admin_id=call.data.get("admin_id"),
         )
 
+    async def handle_clear_points_data(call: ServiceCall):
+        coordinator = get_coordinator()
+        await coordinator.clear_points_data(scope=call.data.get("scope"))
+
     async def handle_revoke_achievement(call: ServiceCall):
         coordinator = get_coordinator()
         await coordinator.revoke_achievement(
@@ -3014,71 +3085,70 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str):
             achievement_id=call.data.get("achievement_id"),
         )
 
-    hass.services.async_register(DOMAIN, "create_note", handle_create_note)
-    hass.services.async_register(DOMAIN, "update_note", handle_update_note)
-    hass.services.async_register(DOMAIN, "delete_note", handle_delete_note)
-    
-    hass.services.async_register(DOMAIN, "add_note_image", handle_add_note_image)
-    hass.services.async_register(DOMAIN, "add_note_image_from_path", handle_add_note_image_from_path)
-    hass.services.async_register(DOMAIN, "delete_note_image", handle_delete_note_image)
-    hass.services.async_register(DOMAIN, "update_note_image_caption", handle_update_note_image_caption)
-    hass.services.async_register(DOMAIN, "reorder_note_images", handle_reorder_note_images)
-    
-    hass.services.async_register(DOMAIN, "create_checklist", handle_create_checklist)
-    hass.services.async_register(DOMAIN, "update_checklist", handle_update_checklist)
-    hass.services.async_register(DOMAIN, "delete_checklist", handle_delete_checklist)
-    hass.services.async_register(DOMAIN, "add_checklist_item", handle_add_checklist_item)
-    hass.services.async_register(DOMAIN, "check_item", handle_check_item)
-    hass.services.async_register(DOMAIN, "uncheck_item", handle_uncheck_item)
-    hass.services.async_register(DOMAIN, "delete_checklist_item", handle_delete_checklist_item)
-    
-    hass.services.async_register(DOMAIN, "set_checklist_item_due_date", handle_set_checklist_item_due_date)
-    hass.services.async_register(DOMAIN, "clear_checklist_item_due_date", handle_clear_checklist_item_due_date)
-    
-    hass.services.async_register(DOMAIN, "check_all_items", handle_check_all_items)
-    hass.services.async_register(DOMAIN, "uncheck_all_items", handle_uncheck_all_items)
-    hass.services.async_register(DOMAIN, "update_checklist_item", handle_update_checklist_item)
-    hass.services.async_register(DOMAIN, "reorder_checklist_items", handle_reorder_checklist_items)
-    hass.services.async_register(DOMAIN, "update_task_item", handle_update_task_item)
-    hass.services.async_register(DOMAIN, "reorder_task_items", handle_reorder_task_items)
-    hass.services.async_register(DOMAIN, "duplicate_note", handle_duplicate_note)
-    hass.services.async_register(DOMAIN, "duplicate_checklist", handle_duplicate_checklist)
-    hass.services.async_register(DOMAIN, "duplicate_task", handle_duplicate_task)
-    hass.services.async_register(DOMAIN, "create_task", handle_create_task)
-    hass.services.async_register(DOMAIN, "update_task", handle_update_task)
-    hass.services.async_register(DOMAIN, "delete_task", handle_delete_task)
-    hass.services.async_register(DOMAIN, "add_task_item", handle_add_task_item)
-    hass.services.async_register(DOMAIN, "update_task_item_status", handle_update_task_item_status)
-    hass.services.async_register(DOMAIN, "delete_task_item", handle_delete_task_item)
-    hass.services.async_register(DOMAIN, "create_task_status", handle_create_task_status)
-    hass.services.async_register(DOMAIN, "update_task_status", handle_update_task_status)
-    hass.services.async_register(DOMAIN, "delete_task_status", handle_delete_task_status)
-    
-    hass.services.async_register(DOMAIN, "set_task_item_due_date", handle_set_task_item_due_date)
-    hass.services.async_register(DOMAIN, "clear_task_item_due_date", handle_clear_task_item_due_date)
-    
-    hass.services.async_register(DOMAIN, "import_ical", handle_import_ical)
-    hass.services.async_register(DOMAIN, "remove_ical_import", handle_remove_ical_import)
-    hass.services.async_register(DOMAIN, "refresh_ical_imports", handle_refresh_ical_imports)
-    hass.services.async_register(DOMAIN, "export_ical", handle_export_ical)
+    services = {
+        "create_note": handle_create_note,
+        "update_note": handle_update_note,
+        "delete_note": handle_delete_note,
+        "add_note_image": handle_add_note_image,
+        "add_note_image_from_path": handle_add_note_image_from_path,
+        "delete_note_image": handle_delete_note_image,
+        "update_note_image_caption": handle_update_note_image_caption,
+        "reorder_note_images": handle_reorder_note_images,
+        "create_checklist": handle_create_checklist,
+        "update_checklist": handle_update_checklist,
+        "delete_checklist": handle_delete_checklist,
+        "add_checklist_item": handle_add_checklist_item,
+        "check_item": handle_check_item,
+        "uncheck_item": handle_uncheck_item,
+        "delete_checklist_item": handle_delete_checklist_item,
+        "set_checklist_item_due_date": handle_set_checklist_item_due_date,
+        "clear_checklist_item_due_date": handle_clear_checklist_item_due_date,
+        "check_all_items": handle_check_all_items,
+        "uncheck_all_items": handle_uncheck_all_items,
+        "update_checklist_item": handle_update_checklist_item,
+        "reorder_checklist_items": handle_reorder_checklist_items,
+        "update_task_item": handle_update_task_item,
+        "reorder_task_items": handle_reorder_task_items,
+        "duplicate_note": handle_duplicate_note,
+        "duplicate_checklist": handle_duplicate_checklist,
+        "duplicate_task": handle_duplicate_task,
+        "create_task": handle_create_task,
+        "update_task": handle_update_task,
+        "delete_task": handle_delete_task,
+        "add_task_item": handle_add_task_item,
+        "update_task_item_status": handle_update_task_item_status,
+        "delete_task_item": handle_delete_task_item,
+        "create_task_status": handle_create_task_status,
+        "update_task_status": handle_update_task_status,
+        "delete_task_status": handle_delete_task_status,
+        "set_task_item_due_date": handle_set_task_item_due_date,
+        "clear_task_item_due_date": handle_clear_task_item_due_date,
+        "import_ical": handle_import_ical,
+        "remove_ical_import": handle_remove_ical_import,
+        "refresh_ical_imports": handle_refresh_ical_imports,
+        "export_ical": handle_export_ical,
+        "create_points_user": handle_create_points_user,
+        "update_points_user": handle_update_points_user,
+        "delete_points_user": handle_delete_points_user,
+        "adjust_user_points": handle_adjust_user_points,
+        "claim_item_points": handle_claim_item_points,
+        "set_item_points": handle_set_item_points,
+        "create_prize": handle_create_prize,
+        "update_prize": handle_update_prize,
+        "delete_prize": handle_delete_prize,
+        "redeem_prize": handle_redeem_prize,
+        "set_points_admins": handle_set_points_admins,
+        "add_points_admin": handle_add_points_admin,
+        "remove_points_admin": handle_remove_points_admin,
+        "reset_user_points": handle_reset_user_points,
+        "deduct_user_points": handle_deduct_user_points,
+        "create_achievement": handle_create_achievement,
+        "update_achievement": handle_update_achievement,
+        "delete_achievement": handle_delete_achievement,
+        "award_achievement": handle_award_achievement,
+        "revoke_achievement": handle_revoke_achievement,
+        "clear_points_data": handle_clear_points_data,
+    }
 
-    hass.services.async_register(DOMAIN, "create_points_user", handle_create_points_user)
-    hass.services.async_register(DOMAIN, "update_points_user", handle_update_points_user)
-    hass.services.async_register(DOMAIN, "delete_points_user", handle_delete_points_user)
-    hass.services.async_register(DOMAIN, "adjust_user_points", handle_adjust_user_points)
-    hass.services.async_register(DOMAIN, "claim_item_points", handle_claim_item_points)
-    hass.services.async_register(DOMAIN, "set_item_points", handle_set_item_points)
-    hass.services.async_register(DOMAIN, "create_prize", handle_create_prize)
-    hass.services.async_register(DOMAIN, "update_prize", handle_update_prize)
-    hass.services.async_register(DOMAIN, "delete_prize", handle_delete_prize)
-    hass.services.async_register(DOMAIN, "redeem_prize", handle_redeem_prize)
-    hass.services.async_register(DOMAIN, "set_points_admins", handle_set_points_admins)
-    hass.services.async_register(DOMAIN, "add_points_admin", handle_add_points_admin)
-    hass.services.async_register(DOMAIN, "remove_points_admin", handle_remove_points_admin)
-    hass.services.async_register(DOMAIN, "reset_user_points", handle_reset_user_points)
-    hass.services.async_register(DOMAIN, "deduct_user_points", handle_deduct_user_points)
-    hass.services.async_register(DOMAIN, "create_achievement", handle_create_achievement)
-    hass.services.async_register(DOMAIN, "update_achievement", handle_update_achievement)
-    hass.services.async_register(DOMAIN, "delete_achievement", handle_delete_achievement)
-    hass.services.async_register(DOMAIN, "award_achievement", handle_award_achievement)
-    hass.services.async_register(DOMAIN, "revoke_achievement", handle_revoke_achievement)
+    for name, handler in services.items():
+        hass.services.async_register(DOMAIN, name, _wrap_service(hass, name, handler))

@@ -18,7 +18,38 @@ intents:
           - "make [a] [new] note [called] {title}"
           - "create [a] [new] note [called] {title}"
           - "new note [called] {title}"
+  JotTickSetTaskStatus:
+    data:
+      - sentences:
+          - "set {task_item} to {task_status} (on|in) [the] {task_list} [task] [list]"
+          - "mark {task_item} as {task_status} (on|in) [the] {task_list} [task] [list]"
+          - "move {task_item} to {task_status} (on|in) [the] {task_list} [task] [list]"
+  JotTickCompleteTask:
+    data:
+      - sentences:
+          - "(complete|finish) {task_item} (on|in) [the] {task_list} [task] [list]"
+          - "done with {task_item} (on|in) [the] {task_list} [task] [list]"
 lists:
+  task_item:
+    wildcard: true
+  task_list:
+    wildcard: true
+  task_status:
+    values:
+      - in: "to do"
+        out: "todo"
+      - in: "todo"
+        out: "todo"
+      - in: "in progress"
+        out: "in_progress"
+      - in: "in_progress"
+        out: "in_progress"
+      - in: "completed"
+        out: "completed"
+      - in: "complete"
+        out: "completed"
+      - in: "done"
+        out: "completed"
   list_name:
     wildcard: true
   item:

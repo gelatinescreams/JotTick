@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Set up JotTick",
-        "description": "Notes, Lists and Tasks Lists with configurable notifications and recurring options"
+        "description": "Notes, lists, task lists, calendar and chore system with configurable notifications and recurring options"
       }
     },
     "abort": {

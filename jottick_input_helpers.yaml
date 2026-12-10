@@ -5,9 +5,7 @@
 # Create each helper exactly as specified below
 # =============================================================================
 
-#under input_text
 input_text:
-#under input_text
   jottick_due_date_action_data:
     name: "Due Date Action Data"
     initial: ""
@@ -312,9 +310,7 @@ input_text:
     max: 100
     icon: mdi:gift
 
-#under input_select
 input_select:
-#under input_select
   jottick_reminder_target:
     name: "Remind Who"
     options:
@@ -454,9 +450,7 @@ input_select:
     initial: "-- Select user --"
     icon: mdi:account-check
 
-#under input_number 
 input_number:
-#under input_number 
 
   jottick_selected_item_index:
     name: "Selected Item Index"
@@ -520,9 +514,7 @@ input_number:
     mode: box
     icon: mdi:currency-usd
 
-#under input_boolean    
 input_boolean:
-#under input_boolean  
 
   jottick_calendar_show_note_created:
     name: "Show Note Created"
@@ -660,9 +652,7 @@ input_boolean:
     initial: false
     icon: mdi:gift-open
 
-#under input_datetime    
 input_datetime:    
-#under input_datetime 
   jottick_reminder_start:
     name: "From Time"
     has_date: false
@@ -708,6 +698,8 @@ template:
         event: start
       - platform: time_pattern
         minutes: "/30"
+      - platform: event
+        event_type: jottick_refresh_notifiers
     sensor:
       - name: "JotTick Available Notifiers"
         unique_id: jottick_available_notifiers

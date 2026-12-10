@@ -2,6 +2,7 @@ from datetime import datetime, date, timedelta
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -30,17 +31,29 @@ async def async_setup_entry(
         JotTickTaskDueDatesCalendar(coordinator, entry, hass),
     ]
 
-    ical_sources = coordinator.data.get("ical_sources", [])
-    for source in ical_sources:
-        entities.append(JotTickICalCalendar(coordinator, entry, source, hass))
-
-    async_add_entities(entities)
-
     if "ical_calendar_entities" not in hass.data[DOMAIN][entry.entry_id]:
         hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"] = {}
+    tracked = hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"]
 
+    ical_sources = coordinator.data.get("ical_sources", [])
+    ical_unique_ids = set()
     for source in ical_sources:
-        hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"][source["url"]] = True
+        cal = JotTickICalCalendar(coordinator, entry, source, hass)
+        entities.append(cal)
+        tracked[source["url"]] = cal.unique_id
+        ical_unique_ids.add(cal.unique_id)
+
+    registry = er.async_get(hass)
+    ical_prefix = f"{entry.entry_id}_calendar_ical_"
+    for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if (
+            reg_entry.domain == "calendar"
+            and reg_entry.unique_id.startswith(ical_prefix)
+            and reg_entry.unique_id not in ical_unique_ids
+        ):
+            registry.async_remove(reg_entry.entity_id)
+
+    async_add_entities(entities)
 
     @callback
     def handle_ical_update():
@@ -48,13 +61,25 @@ async def async_setup_entry(
         current_urls = {s["url"] for s in current_sources}
         tracked_urls = set(hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"].keys())
 
+        removed_urls = tracked_urls - current_urls
+        if removed_urls:
+            registry = er.async_get(hass)
+            tracked = hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"]
+            for url in removed_urls:
+                unique_id = tracked.pop(url, None)
+                if isinstance(unique_id, str):
+                    entity_id = registry.async_get_entity_id("calendar", DOMAIN, unique_id)
+                    if entity_id:
+                        registry.async_remove(entity_id)
+
         new_urls = current_urls - tracked_urls
         if new_urls:
             new_entities = []
             for source in current_sources:
                 if source["url"] in new_urls:
-                    new_entities.append(JotTickICalCalendar(coordinator, entry, source, hass))
-                    hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"][source["url"]] = True
+                    cal = JotTickICalCalendar(coordinator, entry, source, hass)
+                    new_entities.append(cal)
+                    hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"][source["url"]] = cal.unique_id
             if new_entities:
                 async_add_entities(new_entities)
 
@@ -77,6 +102,15 @@ def get_items_with_due_dates_flat(items, parent_path=""):
         if item.get("children"):
             result.extend(get_items_with_due_dates_flat(item["children"], f"{index_path}."))
     return result
+
+
+def _local_date(iso_value: str) -> date:
+    parsed = dt_util.parse_datetime(iso_value)
+    if parsed is None:
+        return datetime.strptime(iso_value[:10], "%Y-%m-%d").date()
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_util.UTC)
+    return dt_util.as_local(parsed).date()
 
 
 def get_toggle(hass, entity_id, default=True):
@@ -166,7 +200,7 @@ class JotTickNoteCreatedCalendar(BaseJotTickCalendar):
 
             if created:
                 try:
-                    cdate = datetime.strptime(created[:10], "%Y-%m-%d").date()
+                    cdate = _local_date(created)
                     events.append(CalendarEvent(
                         summary=f"Note created: {note_title}",
                         start=cdate,
@@ -205,9 +239,9 @@ class JotTickNoteEditedCalendar(BaseJotTickCalendar):
             created = note.get("createdAt", "")
             updated = note.get("updatedAt", "")
 
-            if updated and created and updated[:10] != created[:10]:
+            if updated and created and _local_date(updated) != _local_date(created):
                 try:
-                    udate = datetime.strptime(updated[:10], "%Y-%m-%d").date()
+                    udate = _local_date(updated)
                     events.append(CalendarEvent(
                         summary=f"Note edited: {note_title}",
                         start=udate,
@@ -305,7 +339,7 @@ class JotTickListCreatedCalendar(BaseJotTickCalendar):
 
             if created:
                 try:
-                    cdate = datetime.strptime(created[:10], "%Y-%m-%d").date()
+                    cdate = _local_date(created)
                     events.append(CalendarEvent(
                         summary=f"List created: {checklist_title}",
                         start=cdate,
@@ -344,9 +378,9 @@ class JotTickListEditedCalendar(BaseJotTickCalendar):
             created = checklist.get("createdAt", "")
             updated = checklist.get("updatedAt", "")
 
-            if updated and created and updated[:10] != created[:10]:
+            if updated and created and _local_date(updated) != _local_date(created):
                 try:
-                    udate = datetime.strptime(updated[:10], "%Y-%m-%d").date()
+                    udate = _local_date(updated)
                     events.append(CalendarEvent(
                         summary=f"List edited: {checklist_title}",
                         start=udate,
@@ -380,7 +414,7 @@ class JotTickListDueDatesCalendar(BaseJotTickCalendar):
         show_overdue = get_toggle(self._hass, "input_boolean.jottick_calendar_show_overdue", True)
 
         events = []
-        today = date.today()
+        today = dt_util.now().date()
         checklists = self.coordinator.data.get("checklists", [])
 
         for checklist in checklists:
@@ -470,7 +504,7 @@ class JotTickTaskDueDatesCalendar(BaseJotTickCalendar):
         show_overdue = get_toggle(self._hass, "input_boolean.jottick_calendar_show_overdue", True)
 
         events = []
-        today = date.today()
+        today = dt_util.now().date()
         tasks = self.coordinator.data.get("tasks", [])
 
         for task in tasks:
@@ -589,7 +623,8 @@ class JotTickICalCalendar(BaseJotTickCalendar):
                     start_dt = dt_util.as_local(start_dt.replace(tzinfo=None))
 
                     if evt_end_time_str:
-                        end_dt = datetime.strptime(f"{evt_date_str} {evt_end_time_str}", "%Y-%m-%d %H:%M")
+                        end_date_str = evt.get("end_date") or evt_date_str
+                        end_dt = datetime.strptime(f"{end_date_str} {evt_end_time_str}", "%Y-%m-%d %H:%M")
                         end_dt = dt_util.as_local(end_dt.replace(tzinfo=None))
                         if end_dt <= start_dt:
                             end_dt = start_dt + timedelta(hours=1)
@@ -614,10 +649,16 @@ class JotTickICalCalendar(BaseJotTickCalendar):
                         uid=evt.get("id", evt.get("original_uid", "")),
                     ))
             else:
+                end_date = evt_date + timedelta(days=1)
+                try:
+                    if evt.get("end_date"):
+                        end_date = max(end_date, datetime.strptime(evt["end_date"], "%Y-%m-%d").date())
+                except ValueError:
+                    pass
                 events.append(CalendarEvent(
                     summary=evt.get("title", "Imported Event"),
                     start=evt_date,
-                    end=evt_date + timedelta(days=1),
+                    end=end_date,
                     description=evt.get("description", ""),
                     location=evt.get("location", ""),
                     uid=evt.get("id", evt.get("original_uid", "")),

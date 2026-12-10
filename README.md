@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo_readme.png" alt="JotTik Logo" width="100"> 
+  <img src="assets/logo_readme.png" alt="JotTick Logo" width="100"> 
   <br />
   <h1 align="center">JotTick</h1><br/>
 </p>
@@ -29,11 +29,14 @@ A notes, checklists, task management, calendar and chore/gamification integratio
 ### Demo
 [Test drive the features at JotTick.com](https://jottick.com)
 
-### New 1.5.6 4/6/26
-* **Added specific day selection for recurring resets** : Pick individual days (Mon, Tue, Wed, etc) for any recurring reset on lists, tasks and individual items. Thanks to [@PascalB87](https://github.com/PascalB87) [@2](https://github.com/gelatinescreams/JotTick/discussions/2)
-* **Added task created/edited calendar toggles and color pickers** : Task created and edited events now have their own show/hide toggles and customizable colors in calendar settings
-* **Fixed task calendar events using wrong toggles** : Task created/edited events were incorrectly tied to list toggles instead of their own
-* **Fixed a system logging bug**
+### New 1.6.0 12/10/26
+* **Big security update. Please upgrade**
+  * Locked down image uploads and file paths so nothing can be written or copied where it should not be; thanks @sparke17
+* **Optional AI assistant support** : If you use an AI conversation agent in Home Assistant, new scripts let it read, add, check off and create lists, tasks and notes. Optional. [How to set it up](#ai-assistants)
+* **More Assist** : The task status commands finally work. "Set fix bug to in progress on project"
+* **Bug squashing** : No more ghost entities, calendar popup, stats, achievements, toggles and Clear buttons all fixed
+* **Faster** : No more 30 second polling and the dashboard only watches JotTick
+* **Press Enter** to add list items and tasks
 * **+ More [changelog.md](changelog.md)**
 
 ### Notes
@@ -57,7 +60,7 @@ A notes, checklists, task management, calendar and chore/gamification integratio
 - **Cascade completion** : marking a task complete also completes its subtasks
 - Recurring resets and reminders (same as checklists)
 - Kanban functions and alternate task view
-- 1.5 added due dates to taks items for calendar view
+- 1.5 added due dates to task items for calendar view
 
 ### Calendar
 - Fully customizable calendar for JotTick
@@ -89,14 +92,11 @@ A notes, checklists, task management, calendar and chore/gamification integratio
 - Version 2024.12 or newer
 
 ### HACS Frontend Components
-* Will be needed now or for future plans
-Install these via HACS → Frontend:
+Install this via HACS → Frontend:
 
 | Component | Required For |
 |-----------|--------------|
-| [html template card](https://github.com/PiotrMachowski/Home-Assistant-Lovelace-HTML-Jinja2-Template-card) | html template card |
-| [lovelace multiline text input card](https://github.com/faeibson/lovelace-multiline-text-input-card) | Multi line text inputs |
-| [lovelace html card](https://github.com/PiotrMachowski/lovelace-html-card) | Lovelace hthml card |
+| [html template card](https://github.com/PiotrMachowski/Home-Assistant-Lovelace-HTML-Jinja2-Template-card) | Every JotTick dashboard card |
 
 ---
 
@@ -136,7 +136,8 @@ Install these via HACS → Frontend:
 
 ### Packages
 1. It is highly recommended to use the package system. More information from Home Assistant about it [here](https://www.home-assistant.io/docs/configuration/packages/)
-2. If you use the package system, a prebuilt package for Jottick is included and you scan skip to step 7.
+2. If you use the package system, copy `packages/jottick.yaml` into your packages folder and skip to step 7.
+3. The package includes a `recorder:` exclude block for the large JotTick sensors. If your `configuration.yaml` already has its own `recorder: exclude:` section, move those JotTick entries into it and remove the block from the package, since Home Assistant cannot merge two `recorder` sections.
 
 ### Step 4: Install Helper Entities
 1. Copy the contents of `jottick_input_helpers.yaml` to your `configuration.yaml` or packages folder
@@ -314,6 +315,35 @@ When you mark a task as "Completed", all its direct subtasks are also marked com
 | `jottick.revoke_achievement` | Remove achievement from user |
 | `jottick.add_points_admin` | Add user as points admin |
 | `jottick.remove_points_admin` | Remove user from points admins |
+| `jottick.clear_points_data` | Clear users, history, prizes, achievements or user achievements |
+
+### Permissions
+Most services can be used by anyone who can use your dashboard. These need a Home Assistant admin:
+* `jottick.add_note_image_from_path` (the file must be in a folder listed in `allowlist_external_dirs`, such as `/media`)
+* `jottick.import_ical`, `jottick.remove_ical_import`, `jottick.refresh_ical_imports`
+* `jottick.set_points_admins`, `jottick.add_points_admin`, `jottick.remove_points_admin`
+
+Points admin actions (creating, editing and deleting users, prizes and achievements, adjusting, deducting and resetting points, awarding and revoking achievements, clearing points data) need a Home Assistant admin, or a Home Assistant user that is linked to a JotTick points admin (`linked_ha_user` on the points user). When "Allow self claim" is off, claiming points also needs an admin. Automations and scripts without a user are always allowed.
+
+---
+
+## AI Assistants
+
+Optional. If you use an AI conversation agent in Home Assistant (OpenAI, Google Gemini, Ollama, Anthropic or any other that uses the Assist API), JotTick comes with scripts it can use. Not using one? Skip this, nothing else needs them.
+
+| Script | What it does |
+|--------|--------------|
+| `script.jottick_ai_read` | Reads every list, task list and note |
+| `script.jottick_ai_add_list_item` | Adds an item to a list |
+| `script.jottick_ai_check_list_item` | Checks an item off (or unchecks it) |
+| `script.jottick_ai_add_task` | Adds a task to a task list |
+| `script.jottick_ai_set_task_status` | Moves a task to a new status |
+| `script.jottick_ai_create` | Creates a list, task list or note |
+
+To turn it on:
+1. Go to **Settings → Voice assistants → Expose** and expose the six `jottick_ai` scripts
+2. Open your voice assistant and turn on **Prefer handling commands locally** so the built in JotTick commands still answer first
+3. Ask away. "What's on my shopping list?" "Make a camping list and add a tent and a lantern"
 
 ---
 
@@ -326,6 +356,8 @@ config/.storage/jottick_data
 
 This file contains all your notes, checklists, and tasks in JSON format. Back up this file to preserve your data.
 
+Images are stored in `config/www/community/jottick/` (served by Home Assistant at `/local/community/jottick/`). Calendar exports are stored privately in `config/jottick/calendar/` and downloaded through an expiring link from the dashboard.
+
 ---
 
 ## Sensors
@@ -335,11 +367,11 @@ JotTick creates sensors for each item:
 | Sensor | State | Attributes |
 |--------|-------|------------|
 | `sensor.jottick_note_*` | Note title | content, note_id, timestamps |
-| `sensor.jottick_checklist_*` | checked/total | items, flat_items, checklist_id |
+| `sensor.jottick_list_*` | checked/total | items, flat_items, checklist_id |
 | `sensor.jottick_task_*` | completed/total | items, flat_items, statuses, task_id |
-| `sensor.jottick_total_notes` | Count | — |
-| `sensor.jottick_total_checklists` | Count | — |
-| `sensor.jottick_total_tasks` | Count | — |
+| `sensor.jottick_total_notes` | Count | None |
+| `sensor.jottick_total_checklists` | Count | None |
+| `sensor.jottick_total_tasks` | Count | None |
 | `sensor.jottick_scheduled_notes` | Count | schedules (dict of pending sends) |
 | `sensor.jottick_overdue_items` | Count | overdue_items list |
 | `sensor.jottick_imported_events` | Count | events, sources |

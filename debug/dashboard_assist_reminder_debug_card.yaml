@@ -9,7 +9,7 @@ content: >
       {% set person_count = namespace(val=0) %}
       {% for state in states.person %}
         {% set person_count.val = person_count.val + 1 %}
-      {{ state.entity_id }}: user_id={{ state.attributes.user_id | default('NONE') }}<br>
+      {{ (state.entity_id) | e }}: user_id={{ (state.attributes.user_id | default('NONE')) | e }}<br>
       {% endfor %}
       {% if person_count.val == 0 %}
        No person entities found!<br>
@@ -20,7 +20,7 @@ content: >
       {% set notifiers = state_attr('sensor.jottick_available_notifiers', 'notifiers') or [] %}
       {% if notifiers | length > 0 %}
         {% for n in notifiers %}
-      {{ n }}<br>
+      {{ (n) | e }}<br>
         {% endfor %}
       {% else %}
        No notifiers in sensor - checking services directly...<br>
@@ -32,7 +32,7 @@ content: >
       {% for state in states.device_tracker %}
         {% if 'mobile_app' in state.entity_id or state.attributes.source_type | default('') == 'gps' %}
           {% set tracker_count.val = tracker_count.val + 1 %}
-      {{ state.entity_id }}: {{ state.name }}<br>
+      {{ (state.entity_id) | e }}: {{ (state.name) | e }}<br>
         {% endif %}
       {% endfor %}
       {% if tracker_count.val == 0 %}
@@ -41,17 +41,17 @@ content: >
     </div>
     <div style="margin-bottom:8px;border-bottom:1px solid #333;padding-bottom:8px;">
       <b>JotTick User Devices Sensor:</b><br>
-      State: {{ states('sensor.jottick_user_devices') }}<br>
-      Attrs: {{ state_attr('sensor.jottick_user_devices', 'user_devices') | default('NONE') }}<br>
+      State: {{ (states('sensor.jottick_user_devices')) | e }}<br>
+      Attrs: {{ (state_attr('sensor.jottick_user_devices', 'user_devices') | default('NONE')) | e }}<br>
     </div>
     <div style="margin-bottom:8px;border-bottom:1px solid #333;padding-bottom:8px;">
       <b>JotTick Aliases Sensor:</b><br>
-      State: {{ states('sensor.jottick_reminder_aliases') }}<br>
-      Attrs: {{ state_attr('sensor.jottick_reminder_aliases', 'aliases') | default('NONE') }}<br>
+      State: {{ (states('sensor.jottick_reminder_aliases')) | e }}<br>
+      Attrs: {{ (state_attr('sensor.jottick_reminder_aliases', 'aliases') | default('NONE')) | e }}<br>
     </div>
     <div style="margin-bottom:8px;">
       <b>JotTick Scheduled Notes Sensor:</b><br>
-      State: {{ states('sensor.jottick_scheduled_notes') }}<br>
-      Attrs: {{ state_attr('sensor.jottick_scheduled_notes', 'schedules') | default('NONE') }}<br>
+      State: {{ (states('sensor.jottick_scheduled_notes')) | e }}<br>
+      Attrs: {{ (state_attr('sensor.jottick_scheduled_notes', 'schedules') | default('NONE')) | e }}<br>
     </div>
   </div>

@@ -13,7 +13,8 @@ recorder:
       - input_boolean.jottick_calendar_show_task_edited
 
 input_text:
-
+  jottick_due_date_action_data:
+input_text:
   jottick_due_date_action_data:
     name: "Due Date Action Data"
     initial: ""
@@ -318,9 +319,7 @@ input_text:
     max: 100
     icon: mdi:gift
 
-#under input_select
 input_select:
-#under input_select
   jottick_reminder_target:
     name: "Remind Who"
     options:
@@ -460,9 +459,7 @@ input_select:
     initial: "-- Select user --"
     icon: mdi:account-check
 
-#under input_number 
 input_number:
-#under input_number 
 
   jottick_selected_item_index:
     name: "Selected Item Index"
@@ -526,9 +523,7 @@ input_number:
     mode: box
     icon: mdi:currency-usd
 
-#under input_boolean    
 input_boolean:
-#under input_boolean  
 
   jottick_calendar_show_note_created:
     name: "Show Note Created"
@@ -666,9 +661,7 @@ input_boolean:
     initial: false
     icon: mdi:gift-open
 
-#under input_datetime    
 input_datetime:    
-#under input_datetime 
   jottick_reminder_start:
     name: "From Time"
     has_date: false
@@ -714,6 +707,8 @@ template:
         event: start
       - platform: time_pattern
         minutes: "/30"
+      - platform: event
+        event_type: jottick_refresh_notifiers
     sensor:
       - name: "JotTick Available Notifiers"
         unique_id: jottick_available_notifiers
@@ -995,24 +990,22 @@ template:
               {}
             {% endif %}
 
-#automation
 automation:
-#automation
 - id: jottick_auto_update_note_picker_fixed
   alias: 'JotTick: Auto Update Note Picker'
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id:
     - sensor.jottick_total_notes
-  - platform: homeassistant
+  - trigger: homeassistant
     event: start
-  action:
-  - service: input_select.set_options
+  actions:
+  - action: input_select.set_options
     target:
       entity_id: input_select.jottick_note_picker
     data:
       options: "{%- set ns = namespace(items=['-- Pick a note --'], titles={}) -%}
-        {%- set notes = states.sensor | selectattr('name', 'search', '^JotTick Note:')
+        {%- set notes = integration_entities('jottick') | select('match', 'sensor[.]') | expand | selectattr('name', 'search', '^JotTick Note:')
         | rejectattr('state', 'eq', 'unavailable') | list -%} {%- for state in notes
         -%}\n  {%- set title = state.state -%}\n  {%- if title in ns.titles -%}\n
         \   {%- set ns.titles = dict(ns.titles, **{title: ns.titles[title] + 1}) -%}\n
@@ -1029,19 +1022,19 @@ automation:
 
 - id: jottick_auto_update_checklist_picker_fixed
   alias: 'JotTick: Auto Update Checklist Picker'
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id:
     - sensor.jottick_total_checklists
-  - platform: homeassistant
+  - trigger: homeassistant
     event: start
-  action:
-  - service: input_select.set_options
+  actions:
+  - action: input_select.set_options
     target:
       entity_id: input_select.jottick_checklist_picker
     data:
       options: "{%- set ns = namespace(items=['-- Pick a checklist --'], titles={})
-        -%} {%- set lists = states.sensor | selectattr('name', 'search', '^JotTick List:')
+        -%} {%- set lists = integration_entities('jottick') | select('match', 'sensor[.]') | expand | selectattr('name', 'search', '^JotTick List:')
         | rejectattr('state', 'eq', 'unavailable') | list -%} {%- for state in lists
         -%}\n  {%- set title = state_attr(state.entity_id, 'title') -%}\n  {%- if
         title -%}\n    {%- if title in ns.titles -%}\n      {%- set ns.titles = dict(ns.titles,
@@ -1060,14 +1053,14 @@ automation:
 
 - id: jottick_load_note_when_picked
   alias: 'JotTick: Load Note When Picked'
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id: input_select.jottick_note_picker
-  condition:
+  conditions:
   - condition: template
     value_template: '{{ trigger.to_state.state not in [''unknown'', ''unavailable'',
       ''-- Pick a note --''] }}'
-  action:
+  actions:
   - variables:
       selected_option: '{{ states(''input_select.jottick_note_picker'') }}'
       selected_title: "{%- if '(' in selected_option and selected_option.endswith(')')
@@ -1076,7 +1069,7 @@ automation:
       note_id_hint: "{%- if '(' in selected_option and selected_option.endswith(')')
         -%}\n  {{ selected_option.split('(')[-1].rstrip(')') }}\n{%- else -%}\n  \n{%-
         endif -%}"
-      note_entity: "{%- for s in states.sensor -%}\n  {%- if s.name.startswith('JotTick
+      note_entity: "{%- for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand -%}\n  {%- if s.name.startswith('JotTick
         Note:') -%}\n    {%- if note_id_hint and state_attr(s.entity_id, 'note_id')
         and state_attr(s.entity_id, 'note_id').endswith(note_id_hint) -%}\n      {{
         s.entity_id }}\n    {%- elif not note_id_hint and s.state == selected_title
@@ -1084,17 +1077,17 @@ automation:
         -%}"
   - condition: template
     value_template: '{{ note_entity | trim != '''' }}'
-  - service: input_text.set_value
+  - action: input_text.set_value
     target:
       entity_id: input_text.jottick_note_id
     data:
       value: '{{ state_attr(note_entity, ''note_id'') or '''' }}'
-  - service: input_text.set_value
+  - action: input_text.set_value
     target:
       entity_id: input_text.jottick_edit_note_title
     data:
       value: '{{ states(note_entity) }}'
-  - service: input_text.set_value
+  - action: input_text.set_value
     target:
       entity_id: input_text.jottick_edit_note_content
     data:
@@ -1102,14 +1095,14 @@ automation:
       
 - id: jottick_load_checklist_when_picked
   alias: 'JotTick: Load Checklist When Picked'
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id: input_select.jottick_checklist_picker
-  condition:
+  conditions:
   - condition: template
     value_template: '{{ trigger.to_state.state not in [''unknown'', ''unavailable'',
       ''-- Pick a checklist --''] }}'
-  action:
+  actions:
   - variables:
       selected_option: '{{ states(''input_select.jottick_checklist_picker'') }}'
       selected_title: "{%- if '(' in selected_option and selected_option.endswith(')')
@@ -1118,7 +1111,7 @@ automation:
       list_id_hint: "{%- if '(' in selected_option and selected_option.endswith(')')
         -%}\n  {{ selected_option.split('(')[-1].rstrip(')') }}\n{%- else -%}\n  \n{%-
         endif -%}"
-      list_entity: "{%- for s in states.sensor -%}\n  {%- if s.name.startswith('JotTick
+      list_entity: "{%- for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand -%}\n  {%- if s.name.startswith('JotTick
         List:') -%}\n    {%- set title = state_attr(s.entity_id, 'title') -%}\n    {%-
         set list_id = state_attr(s.entity_id, 'checklist_id') -%}\n    {%- if list_id_hint
         and list_id and list_id.endswith(list_id_hint) -%}\n      {{ s.entity_id }}\n
@@ -1126,17 +1119,17 @@ automation:
         }}\n    {%- endif -%}\n  {%- endif -%}\n{%- endfor -%}"
   - condition: template
     value_template: '{{ list_entity | trim != '''' }}'
-  - service: input_text.set_value
+  - action: input_text.set_value
     target:
       entity_id: input_text.jottick_selected_checklist_id
     data:
       value: '{{ state_attr(list_entity, ''checklist_id'') or '''' }}'
-  - service: input_text.set_value
+  - action: input_text.set_value
     target:
       entity_id: input_text.jottick_selected_checklist_title
     data:
       value: '{{ state_attr(list_entity, ''title'') or '''' }}'
-  - service: input_text.set_value
+  - action: input_text.set_value
     target:
       entity_id: input_text.jottick_selected_checklist_type
     data:
@@ -1144,23 +1137,23 @@ automation:
       
 - id: jottick_load_checklist_items
   alias: 'JotTick: Load Checklist Items'
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id: input_text.jottick_selected_checklist_id
-  condition:
+  conditions:
   - condition: template
     value_template: '{{ states(''input_text.jottick_selected_checklist_id'') not in
       ['''', ''unknown'', ''unavailable''] }}'
-  action:
+  actions:
   - variables:
       checklist_id: '{{ states(''input_text.jottick_selected_checklist_id'') }}'
-      list_entity: "{%- for s in states.sensor -%}\n  {%- if s.name.startswith('JotTick
+      list_entity: "{%- for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand -%}\n  {%- if s.name.startswith('JotTick
         List:') -%}\n    {%- if state_attr(s.entity_id, 'checklist_id') == checklist_id
         -%}\n      {{ s.entity_id }}\n    {%- endif -%}\n  {%- endif -%}\n{%- endfor
         -%}"
   - condition: template
     value_template: '{{ list_entity | trim != '''' }}'
-  - service: input_select.set_options
+  - action: input_select.set_options
     target:
       entity_id: input_select.jottick_item_picker
     data:
@@ -1174,13 +1167,13 @@ automation:
 - id: jottick_check_reminder_notifications
   alias: "JotTick: Check Reminder Notifications"
   mode: single
-  trigger:
-    - platform: time_pattern
+  triggers:
+    - trigger: time_pattern
       minutes: "/5"
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ (state_attr('sensor.jottick_reminders', 'configs') or {}) | length > 0 }}"
-  action:
+  actions:
     - variables:
         configs: "{{ state_attr('sensor.jottick_reminders', 'configs') or {} }}"
         current_hour: "{{ now().hour }}"
@@ -1231,13 +1224,13 @@ automation:
               sensor_entity: >
                 {% set ns = namespace(found='') %}
                 {% if item_type == 'task' %}
-                  {% for s in states.sensor %}
+                  {% for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
                     {% if s.attributes.task_id is defined and s.attributes.task_id == item_id %}
                       {% set ns.found = s.entity_id %}
                     {% endif %}
                   {% endfor %}
                 {% else %}
-                  {% for s in states.sensor %}
+                  {% for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
                     {% if s.attributes.checklist_id is defined and s.attributes.checklist_id == item_id %}
                       {% set ns.found = s.entity_id %}
                     {% endif %}
@@ -1278,7 +1271,7 @@ automation:
           - repeat:
               count: "{{ target_list | length }}"
               sequence:
-                - service: "{{ target_list[repeat.index - 1] }}"
+                - action: "{{ target_list[repeat.index - 1] }}"
                   data:
                     title: "{{ notification_title }}"
                     message: "{{ notification_message }}"
@@ -1289,30 +1282,32 @@ automation:
                           title: "Open"
                         - action: "JotTick_SNOOZE_{{ item_id }}"
                           title: "Snooze"
-          - service: script.jottick_update_last_sent
+          - action: script.jottick_update_last_sent
             data:
               item_id: "{{ item_id }}"
 - id: jottick_handle_notification_actions
   alias: "JotTick: Handle Notification Actions"
-  trigger:
-    - platform: event
+  mode: queued
+  max: 20
+  triggers:
+    - trigger: event
       event_type: mobile_app_notification_action
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ trigger.event.data.action.startswith('JotTick_') }}"
-  action:
+  actions:
     - variables:
         action: "{{ trigger.event.data.action }}"
         item_id: "{{ action.split('_', 2)[2] if action.split('_') | length > 2 else '' }}"
     - choose:
         - conditions: "{{ 'SNOOZE' in action }}"
           sequence:
-            - service: script.jottick_update_last_sent
+            - action: script.jottick_update_last_sent
               data:
                 item_id: "{{ item_id }}"
         - conditions: "{{ 'OPEN' in action }}"
           sequence:
-            - service: persistent_notification.create
+            - action: persistent_notification.create
               data:
                 title: "JotTick Item"
                 message: "Open your JotTick dashboard to view this item."
@@ -1320,10 +1315,15 @@ automation:
 
 - id: jottick_check_recurring_resets
   alias: "JotTick: Check Recurring Resets"
-  trigger:
-    - platform: time_pattern
+  triggers:
+    - trigger: time_pattern
       minutes: "/1"
-  action:
+  conditions:
+    - condition: template
+      value_template: >
+        {% set c = state_attr('sensor.jottick_recurring', 'configs') %}
+        {{ c is mapping and c | length > 0 }}
+  actions:
     - variables:
         configs: "{{ state_attr('sensor.jottick_recurring', 'configs') or {} }}"
         current_time: "{{ now().strftime('%H:%M') }}"
@@ -1333,8 +1333,7 @@ automation:
         is_weekday: "{{ current_day in ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'] }}"
         is_last_day_of_month: "{{ (now() + timedelta(days=1)).day == 1 }}"
         is_quarterly_month: "{{ current_month in [1, 4, 7, 10] }}"
-    - condition: template
-      value_template: "{{ configs is mapping and configs | length > 0 }}"
+        is_quarter_end_month: "{{ current_month in [3, 6, 9, 12] }}"
     - repeat:
         for_each: "{{ configs.keys() | list if configs is mapping else [] }}"
         sequence:
@@ -1359,7 +1358,7 @@ automation:
                 {% elif days == 'quarterly' %}
                   {{ is_quarterly_month and current_dom | int == monthly_day }}
                 {% elif days == 'quarterly_last' %}
-                  {{ is_quarterly_month and is_last_day_of_month }}
+                  {{ is_quarter_end_month and is_last_day_of_month }}
                 {% elif days == 'yearly' %}
                   {{ current_month | int == yearly_month and current_dom | int == yearly_day }}
                 {% elif days.startswith('specific:') %}
@@ -1374,23 +1373,27 @@ automation:
           - choose:
               - conditions: "{{ item_type == 'task' }}"
                 sequence:
-                  - service: script.jottick_reset_task
+                  - action: script.jottick_reset_task
+                    continue_on_error: true
                     data:
                       task_id: "{{ item_id }}"
               - conditions: "{{ item_type == 'checklist' }}"
                 sequence:
-                  - service: script.jottick_reset_checklist
+                  - action: script.jottick_reset_checklist
+                    continue_on_error: true
                     data:
                       checklist_id: "{{ item_id }}"
               - conditions: "{{ item_type == 'checklist_item' }}"
                 sequence:
-                  - service: script.jottick_reset_checklist_item
+                  - action: script.jottick_reset_checklist_item
+                    continue_on_error: true
                     data:
                       checklist_id: "{{ config.parent_id }}"
                       item_index: "{{ config.item_index }}"
               - conditions: "{{ item_type == 'task_item' }}"
                 sequence:
-                  - service: script.jottick_reset_task_item
+                  - action: script.jottick_reset_task_item
+                    continue_on_error: true
                     data:
                       task_id: "{{ config.parent_id }}"
                       item_index: "{{ config.item_index }}"
@@ -1398,13 +1401,13 @@ automation:
 - id: jottick_process_scheduled_notes
   alias: "JotTick Process Scheduled Notes"
   mode: single
-  trigger:
-    - platform: time_pattern
+  triggers:
+    - trigger: time_pattern
       minutes: "/1"
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ (state_attr('sensor.jottick_scheduled_notes', 'schedules') or {}) | length > 0 }}"
-  action:
+  actions:
     - variables:
         schedules: "{{ state_attr('sensor.jottick_scheduled_notes', 'schedules') or {} }}"
         now_ts: "{{ as_timestamp(now()) }}"
@@ -1418,7 +1421,7 @@ automation:
               sched_ts: "{{ as_timestamp(sched_time) if sched_time else 0 }}"
           - condition: template
             value_template: "{{ sched_ts > 0 and sched_ts <= now_ts }}"
-          - service: script.jottick_send_scheduled_note
+          - action: script.jottick_send_scheduled_note
             data:
               schedule_id: "{{ sched_id }}"
               title: "{{ sched.title | default('Reminder') }}"
@@ -1428,13 +1431,15 @@ automation:
               
 - id: jottick_process_quick_action
   alias: "JotTick: Process Quick Action"
-  trigger:
-    - platform: state
+  mode: queued
+  max: 20
+  triggers:
+    - trigger: state
       entity_id: input_text.jottick_quick_action_data
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ trigger.to_state.state not in ['', 'unknown', 'unavailable'] }}"
-  action:
+  actions:
     - variables:
         parts: "{{ trigger.to_state.state.split('|||') }}"
         list_id: "{{ parts[0] }}"
@@ -1442,14 +1447,17 @@ automation:
     - choose:
         - conditions: "{{ action == 'delete' }}"
           sequence:
-            - service: jottick.delete_checklist
+            - action: jottick.delete_checklist
               data:
                 checklist_id: "{{ list_id }}"
+            - action: script.jottick_prune_deleted_configs
+              data:
+                deleted_id: "{{ list_id }}"
         - conditions: "{{ action == 'add' }}"
           sequence:
             - variables:
                 list_entity: >
-                  {% for s in states.sensor %}
+                  {% for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
                     {% if s.name.startswith('JotTick List:') %}
                       {% if state_attr(s.entity_id, 'checklist_id') == list_id %}
                         {{ s.entity_id }}
@@ -1462,7 +1470,7 @@ automation:
                 due_time: "{{ parts[4] | default('') }}"
                 item_points: "{{ parts[5] | default('') }}"
                 assigned_to: "{{ parts[6] | default('') }}"
-            - service: jottick.add_checklist_item
+            - action: jottick.add_checklist_item
               data:
                 checklist_id: "{{ list_id }}"
                 text: "{{ item_text }}"
@@ -1474,7 +1482,7 @@ automation:
               value_template: "{{ due_date != '' }}"
             - delay:
                 milliseconds: 500
-            - service: jottick.set_checklist_item_due_date
+            - action: jottick.set_checklist_item_due_date
               data:
                 checklist_id: "{{ list_id }}"
                 item_index: "{{ current_items }}"
@@ -1483,13 +1491,13 @@ automation:
         
         - conditions: "{{ action == 'check' }}"
           sequence:
-            - service: jottick.check_item
+            - action: jottick.check_item
               data:
                 checklist_id: "{{ list_id }}"
                 item_index: "{{ parts[2] }}"
         - conditions: "{{ action == 'uncheck' }}"
           sequence:
-            - service: jottick.uncheck_item
+            - action: jottick.uncheck_item
               data:
                 checklist_id: "{{ list_id }}"
                 item_index: "{{ parts[2] }}"
@@ -1500,17 +1508,17 @@ automation:
         - choose:
             - conditions: "{{ check_action == 'check' }}"
               sequence:
-                - service: jottick.check_item
+                - action: jottick.check_item
                   data:
                     checklist_id: "{{ list_id }}"
                     item_index: "{{ item_index }}"
             - conditions: "{{ check_action == 'uncheck' }}"
               sequence:
-                - service: jottick.uncheck_item
+                - action: jottick.uncheck_item
                   data:
                     checklist_id: "{{ list_id }}"
                     item_index: "{{ item_index }}"
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_quick_action_data
       data:
@@ -1519,13 +1527,15 @@ automation:
         
 - id: jottick_process_quick_task_action
   alias: "JotTick: Process Quick Task Action"
-  trigger:
-    - platform: state
+  mode: queued
+  max: 20
+  triggers:
+    - trigger: state
       entity_id: input_text.jottick_quick_task_action_data
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ trigger.to_state.state not in ['', 'unknown', 'unavailable'] }}"
-  action:
+  actions:
     - variables:
         parts: "{{ trigger.to_state.state.split('|||') }}"
         task_id: "{{ parts[0] }}"
@@ -1533,15 +1543,18 @@ automation:
     - choose:
         - conditions: "{{ action == 'delete' }}"
           sequence:
-            - service: jottick.delete_task
+            - action: jottick.delete_task
               data:
                 task_id: "{{ task_id }}"
+            - action: script.jottick_prune_deleted_configs
+              data:
+                deleted_id: "{{ task_id }}"
                 
         - conditions: "{{ action == 'add' }}"
           sequence:
             - variables:
                 task_entity: >
-                  {% for s in states.sensor %}
+                  {% for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
                     {% if s.name.startswith('JotTick Task:') %}
                       {% if state_attr(s.entity_id, 'task_id') == task_id %}
                         {{ s.entity_id }}
@@ -1556,7 +1569,7 @@ automation:
                 item_points: "{{ parts[6] | default('') }}"
                 assigned_to: "{{ parts[7] | default('') }}"
 
-            - service: jottick.add_task_item
+            - action: jottick.add_task_item
               data:
                 task_id: "{{ task_id }}"
                 text: "{{ item_text }}"
@@ -1570,7 +1583,7 @@ automation:
               value_template: "{{ due_date != '' }}"
             - delay:
                 milliseconds: 500
-            - service: jottick.set_task_item_due_date
+            - action: jottick.set_task_item_due_date
               data:
                 task_id: "{{ task_id }}"
                 item_index: "{{ current_items }}"
@@ -1583,40 +1596,42 @@ automation:
                 item_text: "{{ parts[2] }}"
                 item_status: "{{ parts[3] | default('todo') }}"
                 parent_index: "{{ parts[4] }}"
-            - service: jottick.add_task_item
+            - action: jottick.add_task_item
               data:
                 task_id: "{{ task_id }}"
                 text: "{{ item_text }}"
                 status: "{{ item_status }}"
                 parent_index: "{{ parent_index }}"
-
+        
         - conditions: "{{ parts[2] | default('') == 'status' }}"
           sequence:
-            - service: jottick.update_task_item_status
+            - action: jottick.update_task_item_status
               data:
                 task_id: "{{ task_id }}"
                 item_index: "{{ action }}"
                 status: "{{ parts[3] }}"
         - conditions: "{{ parts[2] | default('') == 'delete_item' }}"
           sequence:
-            - service: jottick.delete_task_item
+            - action: jottick.delete_task_item
               data:
                 task_id: "{{ task_id }}"
                 item_index: "{{ action }}"
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_quick_task_action_data
       data:
         value: ""
 - id: jottick_process_due_date_action
   alias: "JotTick: Process Due Date Action"
-  trigger:
-    - platform: state
+  mode: queued
+  max: 20
+  triggers:
+    - trigger: state
       entity_id: input_text.jottick_due_date_action_data
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ trigger.to_state.state not in ['', 'unknown', 'unavailable'] }}"
-  action:
+  actions:
     - variables:
         parts: "{{ trigger.to_state.state.split('|||') }}"
         item_type: "{{ parts[0] }}"
@@ -1628,7 +1643,7 @@ automation:
     - choose:
         - conditions: "{{ item_type == 'list' and action == 'set' }}"
           sequence:
-            - service: jottick.set_checklist_item_due_date
+            - action: jottick.set_checklist_item_due_date
               data:
                 checklist_id: "{{ item_id }}"
                 item_index: "{{ item_index }}"
@@ -1637,14 +1652,14 @@ automation:
         
         - conditions: "{{ item_type == 'list' and action == 'clear' }}"
           sequence:
-            - service: jottick.clear_checklist_item_due_date
+            - action: jottick.clear_checklist_item_due_date
               data:
                 checklist_id: "{{ item_id }}"
                 item_index: "{{ item_index }}"
         
         - conditions: "{{ item_type == 'task' and action == 'set' }}"
           sequence:
-            - service: jottick.set_task_item_due_date
+            - action: jottick.set_task_item_due_date
               data:
                 task_id: "{{ item_id }}"
                 item_index: "{{ item_index }}"
@@ -1652,24 +1667,26 @@ automation:
                 due_time: "{{ due_time if due_time != '' else none }}"        
         - conditions: "{{ item_type == 'task' and action == 'clear' }}"
           sequence:
-            - service: jottick.clear_task_item_due_date
+            - action: jottick.clear_task_item_due_date
               data:
                 task_id: "{{ item_id }}"
                 item_index: "{{ item_index }}"
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_due_date_action_data
       data:
         value: "" 
 - id: jottick_process_kanban_action
   alias: "JotTick: Process Kanban Action"
-  trigger:
-    - platform: state
+  mode: queued
+  max: 20
+  triggers:
+    - trigger: state
       entity_id: input_text.jottick_kanban_action_data
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ trigger.to_state.state not in ['', 'unknown', 'unavailable'] }}"
-  action:
+  actions:
     - variables:
         parts: "{{ trigger.to_state.state.split('|||') }}"
         action: "{{ parts[0] }}"
@@ -1677,7 +1694,7 @@ automation:
     - choose:
         - conditions: "{{ action == 'create_status' }}"
           sequence:
-            - service: jottick.create_task_status
+            - action: jottick.create_task_status
               data:
                 task_id: "{{ task_id }}"
                 status_id: "{{ parts[2] }}"
@@ -1685,18 +1702,18 @@ automation:
                 color: "{{ parts[4] | default('#6b7280') }}"
         - conditions: "{{ action == 'update_status' }}"
           sequence:
-            - service: jottick.update_task_status
+            - action: jottick.update_task_status
               data:
                 task_id: "{{ task_id }}"
                 status_id: "{{ parts[2] }}"
                 label: "{{ parts[3] }}"
         - conditions: "{{ action == 'delete_status' }}"
           sequence:
-            - service: jottick.delete_task_status
+            - action: jottick.delete_task_status
               data:
                 task_id: "{{ task_id }}"
                 status_id: "{{ parts[2] }}"
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_kanban_action_data
       data:
@@ -1704,22 +1721,24 @@ automation:
         
 - id: jottick_process_quick_delete_item
   alias: "JotTick: Process Quick Delete Item"
-  trigger:
-    - platform: state
+  mode: queued
+  max: 20
+  triggers:
+    - trigger: state
       entity_id: input_text.jottick_quick_delete_item_data
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ trigger.to_state.state not in ['', 'unknown', 'unavailable'] }}"
-  action:
+  actions:
     - variables:
         parts: "{{ trigger.to_state.state.split('|||') }}"
         list_id: "{{ parts[0] }}"
         item_index: "{{ parts[1] }}"
-    - service: jottick.delete_checklist_item
+    - action: jottick.delete_checklist_item
       data:
         checklist_id: "{{ list_id }}"
         item_index: "{{ item_index }}"
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_quick_delete_item_data
       data:
@@ -1727,36 +1746,37 @@ automation:
 
 - id: jottick_refresh_ical_imports
   alias: 'JotTick: Auto Refresh iCal Imports'
-  trigger:
-    - platform: time_pattern
+  triggers:
+    - trigger: time_pattern
       minutes: "/30"
-    - platform: homeassistant
+    - trigger: homeassistant
       event: start
-  condition:
+  conditions:
     - condition: template
       value_template: "{{ (state_attr('sensor.jottick_imported_events', 'sources') or []) | length > 0 }}"
-  action:
-    - service: jottick.refresh_ical_imports
+  actions:
+    - action: jottick.refresh_ical_imports
 
 - id: jottick_regenerate_ical_export
   alias: 'JotTick: Regenerate iCal Export on Changes'
-  trigger:
-    - platform: state
+  mode: restart
+  triggers:
+    - trigger: state
       entity_id:
         - sensor.jottick_total_notes
         - sensor.jottick_total_checklists
         - sensor.jottick_total_tasks
-  action:
+  actions:
     - delay: "00:00:02"
-    - service: jottick.export_ical
+    - action: jottick.export_ical
 
 - id: jottick_init_calendar_date
   alias: 'JotTick: Initialize Calendar Date'
-  trigger:
-    - platform: homeassistant
+  triggers:
+    - trigger: homeassistant
       event: start
-  action:
-    - service: input_datetime.set_datetime
+  actions:
+    - action: input_datetime.set_datetime
       target:
         entity_id: input_datetime.jottick_calendar_selected_date
       data:
@@ -1764,20 +1784,20 @@ automation:
         
 - id: jottick_auto_update_task_picker_fixed
   alias: 'JotTick: Auto Update Task Picker'
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id:
     - sensor.jottick_total_tasks
-  - platform: homeassistant
+  - trigger: homeassistant
     event: start
-  action:
-  - service: input_select.set_options
+  actions:
+  - action: input_select.set_options
     target:
       entity_id: input_select.jottick_task_picker
     data:
       options: >
         {%- set ns = namespace(items=['-- Pick a task list --'], titles={}) -%}
-        {%- set tasks = states.sensor | selectattr('name', 'search', '^JotTick Task:')
+        {%- set tasks = integration_entities('jottick') | select('match', 'sensor[.]') | expand | selectattr('name', 'search', '^JotTick Task:')
         | rejectattr('state', 'eq', 'unavailable') | list -%}
         {%- for state in tasks -%}
           {%- set title = state_attr(state.entity_id, 'title') -%}
@@ -1808,13 +1828,13 @@ automation:
         
 - id: jottick_load_task_when_picked
   alias: 'JotTick: Load Task When Picked'
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id: input_select.jottick_task_picker
-  condition:
+  conditions:
   - condition: template
     value_template: '{{ trigger.to_state.state not in [''unknown'', ''unavailable'', ''-- Pick a task list --''] }}'
-  action:
+  actions:
   - variables:
       selected_option: '{{ states(''input_select.jottick_task_picker'') }}'
       selected_title: >
@@ -1829,7 +1849,7 @@ automation:
         {%- else -%}
         {%- endif -%}
       task_entity: >
-        {%- for s in states.sensor -%}
+        {%- for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand -%}
           {%- if s.name.startswith('JotTick Task:') -%}
             {%- set title = state_attr(s.entity_id, 'title') -%}
             {%- set task_id = state_attr(s.entity_id, 'task_id') -%}
@@ -1842,12 +1862,12 @@ automation:
         {%- endfor -%}
   - condition: template
     value_template: '{{ task_entity | trim != '''' }}'
-  - service: input_text.set_value
+  - action: input_text.set_value
     target:
       entity_id: input_text.jottick_selected_task_id
     data:
       value: '{{ state_attr(task_entity, ''task_id'') or '''' }}'
-  - service: input_text.set_value
+  - action: input_text.set_value
     target:
       entity_id: input_text.jottick_selected_task_title
     data:
@@ -1855,17 +1875,17 @@ automation:
 
 - id: jottick_load_task_items
   alias: 'JotTick: Load Task Items'
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id: input_text.jottick_selected_task_id
-  condition:
+  conditions:
   - condition: template
     value_template: '{{ states(''input_text.jottick_selected_task_id'') not in ['''', ''unknown'', ''unavailable''] }}'
-  action:
+  actions:
   - variables:
       task_id: '{{ states(''input_text.jottick_selected_task_id'') }}'
       task_entity: >
-        {%- for s in states.sensor -%}
+        {%- for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand -%}
           {%- if s.name.startswith('JotTick Task:') -%}
             {%- if state_attr(s.entity_id, 'task_id') == task_id -%}
               {{ s.entity_id }}
@@ -1874,7 +1894,7 @@ automation:
         {%- endfor -%}
   - condition: template
     value_template: '{{ task_entity | trim != '''' }}'
-  - service: input_select.set_options
+  - action: input_select.set_options
     target:
       entity_id: input_select.jottick_task_item_picker
     data:
@@ -1889,8 +1909,8 @@ automation:
 - id: jottick_refresh_calendar_on_settings_change
   alias: 'JotTick: Refresh Calendar on Settings Change'
   mode: restart
-  trigger:
-  - platform: state
+  triggers:
+  - trigger: state
     entity_id:
     - input_boolean.jottick_calendar_show_note_created
     - input_boolean.jottick_calendar_show_note_edited
@@ -1916,41 +1936,40 @@ automation:
     - input_text.jottick_calendar_color_task_overdue
     - input_text.jottick_calendar_color_completed
     - input_text.jottick_calendar_color_imported
-  action:
-  - service: homeassistant.update_entity
+  actions:
+  - action: homeassistant.update_entity
     target:
       entity_id: sensor.jottick_calendar_events
 
-#script
 script:
   jottick_create_note:
     alias: 'JotTick: Create Note'
     icon: mdi:note-plus
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.create_note
+    - action: jottick.create_note
       data:
         title: '{{ states(''input_text.jottick_note_title'') }}'
         content: '{{ states(''input_text.jottick_note_content'') }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_notes
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_note_title
       data:
         value: ''
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_note_content
       data:
         value: ''
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Note Created
         message: Your note has been created!
@@ -1958,21 +1977,21 @@ script:
     alias: 'JotTick: Update Note'
     icon: mdi:content-save
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.update_note
+    - action: jottick.update_note
       data:
         note_id: '{{ states(''input_text.jottick_note_id'') }}'
         title: '{{ states(''input_text.jottick_note_title'') }}'
         content: '{{ states(''input_text.jottick_note_content'') }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_notes
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Note Updated
         message: Your note has been updated!
@@ -1980,16 +1999,16 @@ script:
     alias: 'JotTick: Delete Note'
     icon: mdi:delete
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.delete_note
+    - action: jottick.delete_note
       data:
         note_id: '{{ states(''input_text.jottick_note_id'') }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_notes
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id:
         - input_text.jottick_note_id
@@ -1997,10 +2016,10 @@ script:
         - input_text.jottick_note_content
       data:
         value: ''
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Note Deleted
         message: Your note has been deleted!
@@ -2008,25 +2027,25 @@ script:
     alias: 'JotTick: Create Checklist'
     icon: mdi:playlist-plus
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.create_checklist
+    - action: jottick.create_checklist
       data:
         title: '{{ states(''input_text.jottick_checklist_title'') }}'
         type: '{{ states(''input_select.jottick_checklist_type'') }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_checklists
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_checklist_title
       data:
         value: ''
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Checklist Created
         message: Your checklist has been created!
@@ -2034,27 +2053,27 @@ script:
     alias: 'JotTick: Add Item'
     icon: mdi:plus
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.add_checklist_item
+    - action: jottick.add_checklist_item
       data:
         checklist_id: '{{ states(''input_text.jottick_checklist_id'') }}'
         text: '{{ states(''input_text.jottick_item_text'') }}'
         status: "{% if states('input_select.jottick_checklist_type') == 'task' %}\n  {{
           states('input_select.jottick_task_status') }}\n{% endif %}\n"
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_items
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_item_text
       data:
         value: ''
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Item Added
         message: Item added to checklist!
@@ -2062,17 +2081,17 @@ script:
     alias: 'JotTick: Check Item'
     icon: mdi:check-circle
     sequence:
-    - service: jottick.check_item
+    - action: jottick.check_item
       data:
         checklist_id: '{{ states(''input_text.jottick_checklist_id'') }}'
         item_index: '{{ states(''input_number.jottick_selected_item_index'') | int }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id:
         - sensor.jottick_completed_items
         - sensor.jottick_pending_items
         - sensor.jottick_completion_rate
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Item Checked
         message: Item marked as completed!
@@ -2080,17 +2099,17 @@ script:
     alias: 'JotTick: Uncheck Item'
     icon: mdi:checkbox-blank-circle-outline
     sequence:
-    - service: jottick.uncheck_item
+    - action: jottick.uncheck_item
       data:
         checklist_id: '{{ states(''input_text.jottick_checklist_id'') }}'
         item_index: '{{ states(''input_number.jottick_selected_item_index'') | int }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id:
         - sensor.jottick_completed_items
         - sensor.jottick_pending_items
         - sensor.jottick_completion_rate
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Item Unchecked
         message: Item marked as incomplete!
@@ -2098,24 +2117,27 @@ script:
     alias: 'JotTick: Delete Checklist'
     icon: mdi:delete
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.delete_checklist
+    - action: jottick.delete_checklist
       data:
         checklist_id: '{{ states(''input_text.jottick_checklist_id'') }}'
-    - service: homeassistant.update_entity
+    - action: script.jottick_prune_deleted_configs
+      data:
+        deleted_id: '{{ states(''input_text.jottick_checklist_id'') }}'
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_checklists
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_checklist_id
       data:
         value: ''
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Checklist Deleted
         message: Your checklist has been deleted!
@@ -2123,15 +2145,15 @@ script:
     alias: 'JotTick: Force Update Note Picker'
     icon: mdi:sync
     sequence:
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_notes
-    - service: input_select.set_options
+    - action: input_select.set_options
       target:
         entity_id: input_select.jottick_note_picker
       data:
         options: "{%- set ns = namespace(items=['-- Pick a note --'], titles={}) -%}
-          {%- set notes = states.sensor | selectattr('name', 'search', '^JotTick Note:')
+          {%- set notes = integration_entities('jottick') | select('match', 'sensor[.]') | expand | selectattr('name', 'search', '^JotTick Note:')
           | rejectattr('state', 'eq', 'unavailable') | list -%} {%- for state in notes
           -%}\n  {%- set title = state.state -%}\n  {%- if title in ns.titles -%}\n
           \   {%- set ns.titles = dict(ns.titles, **{title: ns.titles[title] + 1}) -%}\n
@@ -2149,15 +2171,15 @@ script:
     alias: 'JotTick: Force Update Checklist Picker'
     icon: mdi:sync
     sequence:
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_checklists
-    - service: input_select.set_options
+    - action: input_select.set_options
       target:
         entity_id: input_select.jottick_checklist_picker
       data:
         options: "{%- set ns = namespace(items=['-- Pick a checklist --'], titles={})
-          -%} {%- set lists = states.sensor | selectattr('name', 'search', '^JotTick List:')
+          -%} {%- set lists = integration_entities('jottick') | select('match', 'sensor[.]') | expand | selectattr('name', 'search', '^JotTick List:')
           | rejectattr('state', 'eq', 'unavailable') | list -%} {%- for state in lists
           -%}\n  {%- set title = state_attr(state.entity_id, 'title') -%}\n  {%- if
           title -%}\n    {%- if title in ns.titles -%}\n      {%- set ns.titles = dict(ns.titles,
@@ -2177,28 +2199,28 @@ script:
     alias: "JotTick: Update All Dropdowns"
     icon: mdi:sync-circle
     sequence:
-      - service: script.jottick_force_update_note_picker
-      - service: script.jottick_force_update_checklist_picker
-      - service: script.jottick_force_update_task_picker
+      - action: script.jottick_force_update_note_picker
+      - action: script.jottick_force_update_checklist_picker
+      - action: script.jottick_force_update_task_picker
   jottick_save_edited_note:
     alias: 'JotTick: Save Edited Note'
     icon: mdi:content-save
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.update_note
+    - action: jottick.update_note
       data:
         note_id: '{{ states(''input_text.jottick_note_id'') }}'
         title: '{{ states(''input_text.jottick_edit_note_title'') }}'
         content: '{{ states(''input_text.jottick_edit_note_content'') }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_notes
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Note Saved
         message: Your changes have been saved!
@@ -2206,16 +2228,16 @@ script:
     alias: 'JotTick: Delete Edited Note'
     icon: mdi:delete
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.delete_note
+    - action: jottick.delete_note
       data:
         note_id: '{{ states(''input_text.jottick_note_id'') }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_notes
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id:
         - input_text.jottick_note_id
@@ -2223,15 +2245,15 @@ script:
         - input_text.jottick_edit_note_content
       data:
         value: ''
-    - service: input_select.select_option
+    - action: input_select.select_option
       target:
         entity_id: input_select.jottick_note_picker
       data:
         option: -- Pick a note --
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Note Deleted
         message: Note has been deleted!
@@ -2250,25 +2272,25 @@ script:
         - condition: template
           value_template: '{{ is_completed }}'
         sequence:
-        - service: jottick.check_item
+        - action: jottick.check_item
           data:
             checklist_id: '{{ checklist_id }}'
             item_index: '{{ item_index }}'
       default:
-      - service: jottick.uncheck_item
+      - action: jottick.uncheck_item
         data:
           checklist_id: '{{ checklist_id }}'
           item_index: '{{ item_index }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id:
         - sensor.jottick_completed_items
         - sensor.jottick_pending_items
         - sensor.jottick_completion_rate
-    - service: automation.trigger
+    - action: automation.trigger
       target:
         entity_id: automation.jottick_load_checklist_items
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Item Updated
         message: Item marked as {{ 'completed' if is_completed else 'incomplete' }}
@@ -2289,7 +2311,7 @@ script:
         - condition: template
           value_template: '{{ new_status == ''completed'' }}'
         sequence:
-        - service: jottick.check_item
+        - action: jottick.check_item
           data:
             checklist_id: '{{ checklist_id }}'
             item_index: '{{ item_index }}'
@@ -2298,19 +2320,19 @@ script:
           value_template: '{{ new_status in [''todo'', ''in_progress'', ''paused'']
             }}'
         sequence:
-        - service: jottick.uncheck_item
+        - action: jottick.uncheck_item
           data:
             checklist_id: '{{ checklist_id }}'
             item_index: '{{ item_index }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id:
         - sensor.jottick_completed_items
         - sensor.jottick_pending_items
-    - service: automation.trigger
+    - action: automation.trigger
       target:
         entity_id: automation.jottick_load_checklist_items
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Task Status Updated
         message: Task status changed to {{ new_status }}
@@ -2324,7 +2346,7 @@ script:
     - condition: template
       value_template: '{{ checklist_id != '''' and states(''input_text.jottick_item_text'')
         != '''' }}'
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
     - choose:
@@ -2332,32 +2354,32 @@ script:
         - condition: template
           value_template: '{{ list_type == ''task'' }}'
         sequence:
-        - service: jottick.add_checklist_item
+        - action: jottick.add_checklist_item
           data:
             checklist_id: '{{ checklist_id }}'
             text: '{{ states(''input_text.jottick_item_text'') }}'
             status: '{{ states(''input_select.jottick_task_status'') if states(''input_select.jottick_task_status'')
               != '''' else ''todo'' }}'
       default:
-      - service: jottick.add_checklist_item
+      - action: jottick.add_checklist_item
         data:
           checklist_id: '{{ checklist_id }}'
           text: '{{ states(''input_text.jottick_item_text'') }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_items
-    - service: input_text.set_value
+    - action: input_text.set_value
       target:
         entity_id: input_text.jottick_item_text
       data:
         value: ''
-    - service: automation.trigger
+    - action: automation.trigger
       target:
         entity_id: automation.jottick_load_checklist_items
-    - service: input_boolean.turn_off
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Item Added
         message: New item added to {{ states('input_text.jottick_selected_checklist_title')
@@ -2374,11 +2396,11 @@ script:
         checklist_id: '{{ states(''input_text.jottick_selected_checklist_id'') }}'
     - condition: template
       value_template: '{{ checklist_id != '''' }}'
-    - service: jottick.check_item
+    - action: jottick.check_item
       data:
         checklist_id: '{{ checklist_id }}'
         item_index: '{{ item_index }}'
-    - service: automation.trigger
+    - action: automation.trigger
       target:
         entity_id: automation.jottick_load_checklist_items
   jottick_quick_uncheck_item:
@@ -2393,18 +2415,18 @@ script:
         checklist_id: '{{ states(''input_text.jottick_selected_checklist_id'') }}'
     - condition: template
       value_template: '{{ checklist_id != '''' }}'
-    - service: jottick.uncheck_item
+    - action: jottick.uncheck_item
       data:
         checklist_id: '{{ checklist_id }}'
         item_index: '{{ item_index }}'
-    - service: automation.trigger
+    - action: automation.trigger
       target:
         entity_id: automation.jottick_load_checklist_items
   jottick_refresh_dashboard_data:
     alias: 'JotTick: Refresh Dashboard Data'
     icon: mdi:refresh
     sequence:
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id:
         - sensor.jottick_total_notes
@@ -2414,12 +2436,12 @@ script:
         - sensor.jottick_pending_items
         - sensor.jottick_completion_rate
         - sensor.jottick_total_tasks
-    - service: input_select.set_options
+    - action: input_select.set_options
       target:
         entity_id: input_select.jottick_note_picker
       data:
         options: "{%- set ns = namespace(items=['-- Pick a note --'], titles={}) -%}
-          {%- set notes = states.sensor | selectattr('name', 'search', '^JotTick Note:')
+          {%- set notes = integration_entities('jottick') | select('match', 'sensor[.]') | expand | selectattr('name', 'search', '^JotTick Note:')
           | rejectattr('state', 'eq', 'unavailable') | list -%} {%- for state in notes
           -%}\n  {%- set title = state.state -%}\n  {%- if title in ns.titles -%}\n
           \   {%- set ns.titles = dict(ns.titles, **{title: ns.titles[title] + 1}) -%}\n
@@ -2433,12 +2455,12 @@ script:
           note_id[-6:] ~ ')' -%}\n  {%- else -%}\n    {%- set display_title = title
           -%}\n  {%- endif -%}\n  {%- set ns.items = ns.items + [display_title] -%}\n{%-
           endfor -%} {{ ns.items }}"
-    - service: input_select.set_options
+    - action: input_select.set_options
       target:
         entity_id: input_select.jottick_checklist_picker
       data:
         options: "{%- set ns = namespace(items=['-- Pick a checklist --'], titles={})
-          -%} {%- set lists = states.sensor | selectattr('name', 'search', '^JotTick List:')
+          -%} {%- set lists = integration_entities('jottick') | select('match', 'sensor[.]') | expand | selectattr('name', 'search', '^JotTick List:')
           | rejectattr('state', 'eq', 'unavailable') | list -%} {%- for state in lists
           -%}\n  {%- set title = state_attr(state.entity_id, 'title') -%}\n  {%- if
           title -%}\n    {%- if title in ns.titles -%}\n      {%- set ns.titles = dict(ns.titles,
@@ -2454,7 +2476,7 @@ script:
           else -%}\n      {%- set display_title = title -%}\n    {%- endif -%}\n    {%-
           set ns.items = ns.items + [display_title] -%}\n  {%- endif -%}\n{%- endfor
           -%} {{ ns.items }}"
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: JotTick Refreshed
         message: Data and dropdowns updated!
@@ -2466,20 +2488,20 @@ script:
         description: The unique ID of the note to delete
         example: abc123
     sequence:
-    - service: input_boolean.turn_on
+    - action: input_boolean.turn_on
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: jottick.delete_note
+    - action: jottick.delete_note
       data:
         note_id: '{{ note_id }}'
-    - service: homeassistant.update_entity
+    - action: homeassistant.update_entity
       target:
         entity_id: sensor.jottick_total_notes
-    - service: script.jottick_refresh_dashboard_data
-    - service: input_boolean.turn_off
+    - action: script.jottick_refresh_dashboard_data
+    - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.jottick_is_loading
-    - service: persistent_notification.create
+    - action: persistent_notification.create
       data:
         title: Note Deleted
         message: Note has been deleted successfully!
@@ -2487,59 +2509,64 @@ script:
     alias: "JotTick: Create Task List"
     icon: mdi:clipboard-plus
     sequence:
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.create_task
+      - action: jottick.create_task
         data:
           title: "{{ states('input_text.jottick_task_title') }}"
-      - service: homeassistant.update_entity
+      - action: homeassistant.update_entity
         target:
           entity_id: sensor.jottick_total_tasks
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_task_title
         data:
           value: ""
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Task List Created"
           message: "Your task list has been created!"
+
   jottick_delete_task:
     alias: "JotTick: Delete Task List"
     icon: mdi:clipboard-remove
     sequence:
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.delete_task
+      - action: jottick.delete_task
         data:
           task_id: "{{ states('input_text.jottick_selected_task_id') }}"
-      - service: homeassistant.update_entity
+      - action: script.jottick_prune_deleted_configs
+        data:
+          deleted_id: "{{ states('input_text.jottick_selected_task_id') }}"
+      - action: homeassistant.update_entity
         target:
           entity_id: sensor.jottick_total_tasks
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id:
             - input_text.jottick_selected_task_id
             - input_text.jottick_selected_task_title
         data:
           value: ""
-      - service: input_select.select_option
+      - action: input_select.select_option
         target:
           entity_id: input_select.jottick_task_picker
         data:
           option: "-- Pick a task list --"
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Task List Deleted"
           message: "Your task list has been deleted!"
+
   jottick_add_task_item:
     alias: "JotTick: Add Task Item"
     icon: mdi:clipboard-text-play
@@ -2548,32 +2575,33 @@ script:
           task_id: "{{ states('input_text.jottick_selected_task_id') }}"
       - condition: template
         value_template: "{{ task_id != '' and states('input_text.jottick_task_item_text') != '' }}"
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.add_task_item
+      - action: jottick.add_task_item
         data:
           task_id: "{{ task_id }}"
           text: "{{ states('input_text.jottick_task_item_text') }}"
           status: "{{ states('input_select.jottick_new_task_item_status') }}"
-      - service: homeassistant.update_entity
+      - action: homeassistant.update_entity
         target:
           entity_id: sensor.jottick_total_tasks
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_task_item_text
         data:
           value: ""
-      - service: automation.trigger
+      - action: automation.trigger
         target:
           entity_id: automation.jottick_load_task_items
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Task Item Added"
           message: "New task item added!"
+
   jottick_update_task_item_status:
     alias: "JotTick: Update Task Item Status"
     icon: mdi:list-status
@@ -2585,20 +2613,21 @@ script:
       status:
         description: "New status"
     sequence:
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.update_task_item_status
+      - action: jottick.update_task_item_status
         data:
           task_id: "{{ task_id }}"
           item_index: "{{ item_index }}"
           status: "{{ status }}"
-      - service: homeassistant.update_entity
+      - action: homeassistant.update_entity
         target:
           entity_id: sensor.jottick_total_tasks
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_is_loading
+
   jottick_delete_task_item:
     alias: "JotTick: Delete Task Item"
     icon: mdi:clipboard-minus
@@ -2608,26 +2637,27 @@ script:
       item_index:
         description: "Item index"
     sequence:
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.delete_task_item
+      - action: jottick.delete_task_item
         data:
           task_id: "{{ task_id }}"
           item_index: "{{ item_index }}"
-      - service: homeassistant.update_entity
+      - action: homeassistant.update_entity
         target:
           entity_id: sensor.jottick_total_tasks
-      - service: automation.trigger
+      - action: automation.trigger
         target:
           entity_id: automation.jottick_load_task_items
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Task Item Deleted"
           message: "Task item has been deleted!"
+
   jottick_delete_checklist_item:
     alias: "JotTick: Delete Checklist Item"
     icon: mdi:delete
@@ -2637,42 +2667,43 @@ script:
       item_index:
         description: "Item index"
     sequence:
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.delete_checklist_item
+      - action: jottick.delete_checklist_item
         data:
           checklist_id: "{{ checklist_id }}"
           item_index: "{{ item_index }}"
-      - service: homeassistant.update_entity
+      - action: homeassistant.update_entity
         target:
           entity_id:
             - sensor.jottick_total_items
             - sensor.jottick_completed_items
-      - service: automation.trigger
+      - action: automation.trigger
         target:
           entity_id: automation.jottick_load_checklist_items
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Item Deleted"
           message: "Checklist item has been deleted!"
+
   jottick_force_update_task_picker:
     alias: "JotTick: Force Update Task Picker"
     icon: mdi:sync
     sequence:
-      - service: homeassistant.update_entity
+      - action: homeassistant.update_entity
         target:
           entity_id: sensor.jottick_total_tasks
-      - service: input_select.set_options
+      - action: input_select.set_options
         target:
           entity_id: input_select.jottick_task_picker
         data:
           options: >-
             {%- set ns = namespace(items=['-- Pick a task list --'], titles={}) -%}
-            {%- set tasks = states.sensor | selectattr('name', 'search', '^JotTick Task:') | rejectattr('state', 'eq', 'unavailable') | list -%}
+            {%- set tasks = integration_entities('jottick') | select('match', 'sensor[.]') | expand | selectattr('name', 'search', '^JotTick Task:') | rejectattr('state', 'eq', 'unavailable') | list -%}
             {%- for state in tasks -%}
               {%- set title = state_attr(state.entity_id, 'title') -%}
               {%- if title -%}
@@ -2706,7 +2737,7 @@ script:
           task_id: "{{ states('input_text.jottick_selected_task_id') }}"
           status_options: >
             {% set ns = namespace(options=['-- Select status --']) %}
-            {% for state in states.sensor %}
+            {% for state in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
               {% if state.name.startswith('JotTick Task:') %}
                 {% if state_attr(state.entity_id, 'task_id') == task_id %}
                   {% set statuses = state_attr(state.entity_id, 'statuses') or [] %}
@@ -2717,11 +2748,12 @@ script:
               {% endif %}
             {% endfor %}
             {{ ns.options }}
-      - service: input_select.set_options
+      - action: input_select.set_options
         target:
           entity_id: input_select.jottick_status_picker
         data:
           options: "{{ status_options }}"
+
   jottick_create_kanban_status:
     alias: "JotTick: Create Kanban Status"
     sequence:
@@ -2730,32 +2762,33 @@ script:
           {{ states('input_text.jottick_selected_task_id') | trim | length > 0 and
              states('input_text.jottick_new_status_id') | trim | length > 0 and
              states('input_text.jottick_new_status_label') | trim | length > 0 }}
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.create_task_status
+      - action: jottick.create_task_status
         data:
           task_id: "{{ states('input_text.jottick_selected_task_id') }}"
           status_id: "{{ states('input_text.jottick_new_status_id') }}"
           label: "{{ states('input_text.jottick_new_status_label') }}"
           color: "{{ states('input_text.jottick_new_status_color') }}"
           order: "{{ states('input_number.jottick_new_status_order') | int }}"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_new_status_id
         data:
           value: ""
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_new_status_label
         data:
           value: ""
       - delay:
           milliseconds: 500
-      - service: script.jottick_load_task_statuses
-      - service: input_boolean.turn_off
+      - action: script.jottick_load_task_statuses
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_is_loading
+
   jottick_update_kanban_status:
     alias: "JotTick: Update Kanban Status"
     sequence:
@@ -2763,10 +2796,10 @@ script:
         value_template: >
           {{ states('input_text.jottick_selected_task_id') | trim | length > 0 and
              states('input_text.jottick_edit_status_id') | trim | length > 0 }}
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.update_task_status
+      - action: jottick.update_task_status
         data:
           task_id: "{{ states('input_text.jottick_selected_task_id') }}"
           status_id: "{{ states('input_text.jottick_edit_status_id') }}"
@@ -2774,10 +2807,11 @@ script:
           color: "{{ states('input_text.jottick_edit_status_color') if states('input_text.jottick_edit_status_color') | trim | length > 0 else none }}"
       - delay:
           milliseconds: 500
-      - service: script.jottick_load_task_statuses
-      - service: input_boolean.turn_off
+      - action: script.jottick_load_task_statuses
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_is_loading
+
   jottick_delete_kanban_status:
     alias: "JotTick: Delete Kanban Status"
     fields:
@@ -2787,19 +2821,20 @@ script:
     sequence:
       - condition: template
         value_template: "{{ states('input_text.jottick_selected_task_id') | trim | length > 0 }}"
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_is_loading
-      - service: jottick.delete_task_status
+      - action: jottick.delete_task_status
         data:
           task_id: "{{ states('input_text.jottick_selected_task_id') }}"
           status_id: "{{ status_id }}"
       - delay:
           milliseconds: 500
-      - service: script.jottick_load_task_statuses
-      - service: input_boolean.turn_off
+      - action: script.jottick_load_task_statuses
+      - action: input_boolean.turn_off
         target:
-          entity_id: input_boolean.jottick_is_loading
+          entity_id: input_boolean.jottick_is_loading     
+
   jottick_load_reminder:
     alias: "JotTick: Load Reminder"
     fields:
@@ -2810,10 +2845,10 @@ script:
           configs: "{{ state_attr('sensor.jottick_reminders', 'configs') or {} }}"
           config: "{{ configs.get(item_id, {}) if configs is mapping else {} }}"
           has_reminder: "{{ configs is mapping and item_id in configs }}"
-      - service: input_boolean.turn_{{ 'on' if has_reminder else 'off' }}
+      - action: input_boolean.turn_{{ 'on' if has_reminder else 'off' }}
         target:
           entity_id: input_boolean.jottick_enable_reminder
-      - service: input_select.select_option
+      - action: input_select.select_option
         target:
           entity_id: input_select.jottick_reminder_target
         data:
@@ -2821,28 +2856,29 @@ script:
             {% set target = config.get('target', 'Nobody') %}
             {% set options = state_attr('input_select.jottick_reminder_target', 'options') | default(['Nobody']) %}
             {{ target if target in options else 'Nobody' }}
-      - service: input_select.select_option
+      - action: input_select.select_option
         target:
           entity_id: input_select.jottick_reminder_interval
         data:
           option: "{{ config.get('interval', '1 hour') }}"
-      - service: input_select.select_option
+      - action: input_select.select_option
         target:
           entity_id: input_select.jottick_reminder_days
         data:
           option: >
             {% set d = config.get('days', 'weekdays') %}
             {% if d == 'weekdays' %}Weekdays{% elif d == 'weekends' %}Weekends{% else %}Every day{% endif %}
-      - service: input_datetime.set_datetime
+      - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.jottick_reminder_start
         data:
           time: "{{ config.get('start', '09:00') }}"
-      - service: input_datetime.set_datetime
+      - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.jottick_reminder_end
         data:
           time: "{{ config.get('end', '22:00') }}"
+
   jottick_save_reminder:
     alias: "JotTick: Save Reminder"
     sequence:
@@ -2877,7 +2913,7 @@ script:
               - event: jottick_reminder_update
                 event_data:
                   configs: "{{ updated_configs }}"
-              - service: persistent_notification.create
+              - action: persistent_notification.create
                 data:
                   title: "Reminder Saved"
                   message: "{{ item_title }}"
@@ -2897,14 +2933,15 @@ script:
               - event: jottick_reminder_update
                 event_data:
                   configs: "{{ updated_configs }}"
-              - service: persistent_notification.create
+              - action: persistent_notification.create
                 data:
                   title: "Reminder Removed"
                   message: "{{ item_title }}"
                   notification_id: jottick_reminder_saved
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_show_reminder_popup
+
   jottick_open_reminder_for_list:
     alias: "JotTick: Open Reminder For List"
     fields:
@@ -2913,21 +2950,22 @@ script:
       list_title:
         description: "Checklist title"
     sequence:
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_editing_reminder_type
         data:
           value: "checklist"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_editing_reminder_title
         data:
           value: "{{ list_title }}"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_editing_reminder_id
         data:
           value: "{{ list_id }}"
+
   jottick_open_reminder_for_task:
     alias: "JotTick: Open Reminder For Task"
     fields:
@@ -2936,34 +2974,35 @@ script:
       task_title:
         description: "Task title"
     sequence:
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_editing_reminder_type
         data:
           value: "task"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_editing_reminder_title
         data:
           value: "{{ task_title }}"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_editing_reminder_id
         data:
           value: "{{ task_id }}"
+
   jottick_refresh_notifiers:
     alias: "JotTick: Refresh Notifiers"
     sequence:
-      - service: homeassistant.update_entity
-        target:
-          entity_id: sensor.jottick_available_notifiers
+      - event: jottick_refresh_notifiers
+        event_data: {}
       - delay:
           seconds: 2
-      - service: input_select.set_options
+      - action: input_select.set_options
         target:
           entity_id: input_select.jottick_reminder_target
         data:
           options: "{{ state_attr('sensor.jottick_available_notifiers', 'notifiers') | default(['Nobody']) }}"
+
   jottick_save_reminder_inline:
     alias: "JotTick: Save Reminder (Inline)"
     fields:
@@ -3007,11 +3046,12 @@ script:
       - event: jottick_reminder_update
         event_data:
           configs: "{{ updated_configs }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Reminder Saved"
           message: "Reminder configured for {{ target.split(',') | length }} device(s)"
           notification_id: jottick_reminder_saved
+
   jottick_remove_reminder_inline:
     alias: "JotTick: Remove Reminder (Inline)"
     fields:
@@ -3035,11 +3075,12 @@ script:
       - event: jottick_reminder_update
         event_data:
           configs: "{{ updated_configs }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Reminder Removed"
           message: "Reminder has been removed"
           notification_id: jottick_reminder_saved
+
   jottick_update_last_sent:
     alias: "JotTick: Update Last Sent"
     fields:
@@ -3066,6 +3107,7 @@ script:
       - event: jottick_reminder_update
         event_data:
           configs: "{{ updated_configs }}"
+
   jottick_send_note_to_devices:
     alias: "JotTick: Send Note to Devices"
     fields:
@@ -3081,17 +3123,18 @@ script:
       - repeat:
           count: "{{ target_list | length }}"
           sequence:
-            - service: "{{ target_list[repeat.index - 1] }}"
+            - action: "{{ target_list[repeat.index - 1] }}"
               data:
                 title: "{{ title }}"
                 message: "{{ message }}"
                 data:
                   tag: "jottick_note_{{ title | slugify }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Note Sent"
           message: "Sent '{{ title }}' to {{ target_list | length }} device(s)"
-          notification_id: jottick_note_sent
+          notification_id: jottick_note_sent   
+
   jottick_save_recurring:
     alias: "JotTick: Save Recurring"
     fields:
@@ -3134,11 +3177,12 @@ script:
       - event: jottick_recurring_update
         event_data:
           configs: "{{ updated_configs }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Recurring Reset Saved"
           message: "Will reset at: {{ times_list | join(', ') }}"
           notification_id: jottick_recurring_saved
+
   jottick_remove_recurring:
     alias: "JotTick: Remove Recurring"
     fields:
@@ -3162,11 +3206,12 @@ script:
       - event: jottick_recurring_update
         event_data:
           configs: "{{ updated_configs }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Recurring Reset Removed"
           message: "Recurring reset has been removed"
           notification_id: jottick_recurring_saved
+
   jottick_reset_checklist:
     alias: "JotTick: Reset Checklist Items"
     fields:
@@ -3176,7 +3221,7 @@ script:
       - variables:
           sensor_entity: >
             {% set ns = namespace(found='') %}
-            {% for s in states.sensor %}
+            {% for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
               {% if s.attributes.checklist_id is defined and s.attributes.checklist_id == checklist_id %}
                 {% set ns.found = s.entity_id %}
               {% endif %}
@@ -3191,10 +3236,11 @@ script:
           sequence:
             - condition: template
               value_template: "{{ items[repeat.item].completed | default(false) == true }}"
-            - service: jottick.uncheck_item
+            - action: jottick.uncheck_item
               data:
                 checklist_id: "{{ checklist_id }}"
                 item_index: "{{ repeat.item }}"
+
   jottick_reset_task:
     alias: "JotTick: Reset Task Items"
     fields:
@@ -3204,7 +3250,7 @@ script:
       - variables:
           sensor_entity: >
             {% set ns = namespace(found='') %}
-            {% for s in states.sensor %}
+            {% for s in integration_entities('jottick') | select('match', 'sensor[.]') | expand %}
               {% if s.attributes.task_id is defined and s.attributes.task_id == task_id %}
                 {% set ns.found = s.entity_id %}
               {% endif %}
@@ -3219,11 +3265,12 @@ script:
           sequence:
             - condition: template
               value_template: "{{ repeat.item.status | default('todo') != 'todo' }}"
-            - service: jottick.update_task_item_status
+            - action: jottick.update_task_item_status
               data:
                 task_id: "{{ task_id }}"
                 item_index: "{{ repeat.item.index_path }}"
                 status: "todo"
+
   jottick_reset_checklist_item:
     alias: "JotTick: Reset Single Checklist Item"
     fields:
@@ -3232,10 +3279,11 @@ script:
       item_index:
         description: "Item index path (e.g., 0, 0.1, 1.2.3)"
     sequence:
-      - service: jottick.uncheck_item
+      - action: jottick.uncheck_item
         data:
           checklist_id: "{{ checklist_id }}"
           item_index: "{{ item_index }}"
+
   jottick_reset_task_item:
     alias: "JotTick: Reset Single Task Item"
     fields:
@@ -3244,11 +3292,12 @@ script:
       item_index:
         description: "Item index path (e.g., 0, 0.1, 1.2.3)"
     sequence:
-      - service: jottick.update_task_item_status
+      - action: jottick.update_task_item_status
         data:
           task_id: "{{ task_id }}"
           item_index: "{{ item_index }}"
           status: "todo"
+
   jottick_schedule_note:
     alias: "JotTick: Schedule Note"
     fields:
@@ -3279,11 +3328,12 @@ script:
       - event: jottick_scheduled_notes_update
         event_data:
           schedules: "{{ updated_schedules }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Note Scheduled"
           message: "{{ title }} scheduled for {{ as_timestamp(scheduled_time) | timestamp_custom('%b %d at %I:%M %p') }}"
           notification_id: jottick_note_scheduled
+
   jottick_cancel_scheduled_note:
     alias: "JotTick: Cancel Scheduled Note"
     fields:
@@ -3311,14 +3361,15 @@ script:
           - condition: template
             value_template: "{{ should_delete_note and note_id != '' }}"
         then:
-          - service: jottick.delete_note
+          - action: jottick.delete_note
             data:
               note_id: "{{ note_id }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Schedule Cancelled"
           message: "Scheduled notification cancelled"
           notification_id: jottick_schedule_cancelled
+
   jottick_send_scheduled_note:
     alias: "JotTick: Send Scheduled Note"
     fields:
@@ -3342,7 +3393,7 @@ script:
       - repeat:
           count: "{{ target_list | length }}"
           sequence:
-            - service: "{{ target_list[repeat.index - 1] | trim }}"
+            - action: "{{ target_list[repeat.index - 1] | trim }}"
               data:
                 title: "{{ title }}"
                 message: "{{ message }}"
@@ -3365,9 +3416,10 @@ script:
           - condition: template
             value_template: "{{ should_delete and note_id != '' }}"
         then:
-          - service: jottick.delete_note
+          - action: jottick.delete_note
             data:
-              note_id: "{{ note_id }}"
+              note_id: "{{ note_id }}"     
+
   jottick_debug_scheduled_notes:
     alias: "JotTick: Debug Scheduled Notes"
     sequence:
@@ -3376,7 +3428,7 @@ script:
           schedules_count: "{{ schedules | length if schedules is mapping else 'NOT A MAPPING' }}"
           schedules_keys: "{{ schedules | list if schedules is mapping else [] }}"
           current_ts: "{{ now().timestamp() }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "Scheduled Notes Debug"
           message: >
@@ -3388,6 +3440,7 @@ script:
 
             Raw schedules: {{ schedules }}
           notification_id: jottick_debug
+
   jottick_force_send_scheduled:
     alias: "JotTick: Force Send All Scheduled"
     sequence:
@@ -3401,12 +3454,14 @@ script:
             - variables:
                 schedule_id: "{{ repeat.item }}"
                 schedule: "{{ schedules[repeat.item] }}"
-            - service: script.jottick_send_scheduled_note
+            - action: script.jottick_send_scheduled_note
               data:
                 schedule_id: "{{ schedule_id }}"
                 title: "{{ schedule.title | default('Note') }}"
                 message: "{{ schedule.message | default('') }}"
-                targets: "{{ schedule.targets | default('') }}"
+                targets: "{{ schedule.targets | default('') }}"  
+
+
   jottick_save_user_device:
     alias: "JotTick: Save User Device"
     mode: single
@@ -3424,6 +3479,7 @@ script:
             {% set current = state_attr('sensor.jottick_user_devices', 'user_devices') or {} %}
             {% set new_entry = {user_id: {'name': user_name, 'device': device}} %}
             {{ dict(current, **new_entry) }}
+
   jottick_delete_user_device:
     alias: "JotTick: Delete User Device"
     mode: single
@@ -3442,6 +3498,7 @@ script:
               {% endif %}
             {% endfor %}
             {{ ns.result }}
+
   jottick_save_alias_direct:
     alias: "JotTick: Save Alias Direct"
     mode: single
@@ -3464,6 +3521,7 @@ script:
               {% endif %}
             {% endfor %}
             {{ ns.result }}
+
   jottick_delete_alias_group:
     alias: "JotTick: Delete Alias Group"
     mode: single
@@ -3482,6 +3540,7 @@ script:
               {% endif %}
             {% endfor %}
             {{ ns.result }}
+
   jottick_set_reminder:
     alias: "JotTick: Set Reminder"
     mode: parallel
@@ -3575,29 +3634,30 @@ script:
               - condition: template
                 value_template: "{{ resolved_device == 'unknown' }}"
             sequence:
-              - service: persistent_notification.create
+              - action: persistent_notification.create
                 data:
                   title: "Reminder Setup Needed"
                   message: >
-                    Could not find device for '{{ target }}'.
+                    Could not find device for '{{ target }}'. 
                     {% if target_lower in ['me', 'myself', 'i'] %}
                     Go to JotTick dashboard > Voice Reminder Settings > Save My Device.
                     {% else %}
                     Go to JotTick dashboard > Voice Reminder Settings > Save Alias for '{{ target }}'.
                     {% endif %}
         default:
-          - service: jottick.create_note
+          - action: jottick.create_note
             data:
               note_id: "{{ reminder_note_id }}"
               title: "{{ reminder_title }}"
               content: "{{ clean_task }}"
-          - service: script.jottick_schedule_reminder_note
+          - action: script.jottick_schedule_reminder_note
             data:
               note_id: "{{ reminder_note_id }}"
               title: "{{ reminder_title }}"
               message: "{{ clean_task }}"
               targets: "{{ resolved_device }}"
-              scheduled_time: "{{ scheduled_time }}"
+              scheduled_time: "{{ scheduled_time }}" 
+
   jottick_schedule_reminder_note:
     alias: "JotTick: Schedule Reminder Note"
     fields:
@@ -3628,6 +3688,7 @@ script:
       - event: jottick_scheduled_notes_update
         event_data:
           schedules: "{{ updated_schedules }}"
+
   jottick_debug_reminder_setup:
     alias: "JotTick: Debug Reminder Setup"
     sequence:
@@ -3635,7 +3696,7 @@ script:
           user_devices: "{{ state_attr('sensor.jottick_user_devices', 'user_devices') or {} }}"
           aliases: "{{ state_attr('sensor.jottick_reminder_aliases', 'aliases') or {} }}"
           scheduled: "{{ state_attr('sensor.jottick_scheduled_notes', 'schedules') or {} }}"
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "JotTick Reminder Debug"
           message: >
@@ -3648,6 +3709,7 @@ script:
             PENDING REMINDERS:
             {{ scheduled | tojson }}
           notification_id: jottick_reminder_debug
+
   jottick_delete_note_with_schedules:
     alias: "JotTick: Delete Note With Schedules"
     fields:
@@ -3668,23 +3730,25 @@ script:
       - event: jottick_scheduled_notes_update
         event_data:
           schedules: "{{ updated_schedules }}"
-      - service: jottick.delete_note
+      - action: jottick.delete_note
         data:
-          note_id: "{{ note_id }}"
+          note_id: "{{ note_id }}"       
+
   jottick_calendar_go_to_today:
     alias: 'JotTick: Calendar Go To Today'
     icon: mdi:calendar-today
     sequence:
-      - service: input_datetime.set_datetime
+      - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.jottick_calendar_selected_date
         data:
           date: "{{ now().strftime('%Y-%m-%d') }}"
+
   jottick_calendar_previous_month:
     alias: 'JotTick: Calendar Previous Month'
     icon: mdi:chevron-left
     sequence:
-      - service: input_datetime.set_datetime
+      - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.jottick_calendar_selected_date
         data:
@@ -3693,11 +3757,12 @@ script:
             {% set dt = strptime(current, '%Y-%m-%d') %}
             {% set prev = dt.replace(day=1) - timedelta(days=1) %}
             {{ prev.replace(day=1).strftime('%Y-%m-%d') }}
+
   jottick_calendar_next_month:
     alias: 'JotTick: Calendar Next Month'
     icon: mdi:chevron-right
     sequence:
-      - service: input_datetime.set_datetime
+      - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.jottick_calendar_selected_date
         data:
@@ -3707,11 +3772,12 @@ script:
             {% set last_of_month = (dt.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1) %}
             {% set next = last_of_month + timedelta(days=1) %}
             {{ next.strftime('%Y-%m-%d') }}
+
   jottick_calendar_previous_week:
     alias: 'JotTick: Calendar Previous Week'
     icon: mdi:chevron-double-left
     sequence:
-      - service: input_datetime.set_datetime
+      - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.jottick_calendar_selected_date
         data:
@@ -3719,11 +3785,12 @@ script:
             {% set current = states('input_datetime.jottick_calendar_selected_date') %}
             {% set dt = strptime(current, '%Y-%m-%d') %}
             {{ (dt - timedelta(days=7)).strftime('%Y-%m-%d') }}
+
   jottick_calendar_next_week:
     alias: 'JotTick: Calendar Next Week'
     icon: mdi:chevron-double-right
     sequence:
-      - service: input_datetime.set_datetime
+      - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.jottick_calendar_selected_date
         data:
@@ -3731,6 +3798,7 @@ script:
             {% set current = states('input_datetime.jottick_calendar_selected_date') %}
             {% set dt = strptime(current, '%Y-%m-%d') %}
             {{ (dt + timedelta(days=7)).strftime('%Y-%m-%d') }}
+
   jottick_calendar_select_day:
     alias: 'JotTick: Calendar Select Day'
     icon: mdi:calendar
@@ -3739,11 +3807,12 @@ script:
         description: 'Date in YYYY-MM-DD format'
         example: '2025-01-15'
     sequence:
-      - service: input_datetime.set_datetime
+      - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.jottick_calendar_selected_date
         data:
           date: "{{ date }}"
+
   jottick_calendar_open_event_popup:
     alias: 'JotTick: Open Event Popup'
     icon: mdi:popup
@@ -3752,49 +3821,52 @@ script:
         description: 'JSON string with event details'
         example: '{"id":"note_xxx","type":"note_created","title":"My Note"}'
     sequence:
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_calendar_popup_event_data
         data:
           value: "{{ event_data }}"
-      - service: input_boolean.turn_on
+      - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.jottick_show_calendar_event_popup
+
   jottick_calendar_close_event_popup:
     alias: 'JotTick: Close Event Popup'
     icon: mdi:close
     sequence:
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_show_calendar_event_popup
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_calendar_popup_event_data
         data:
           value: ""
+
   jottick_import_ical:
     alias: 'JotTick: Import iCal'
     icon: mdi:calendar-import
     sequence:
-      - service: jottick.import_ical
+      - action: jottick.import_ical
         data:
           url: "{{ states('input_text.jottick_ical_import_url') }}"
           name: "{{ states('input_text.jottick_ical_import_name') }}"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
-          entity_id:
+          entity_id: 
             - input_text.jottick_ical_import_url
             - input_text.jottick_ical_import_name
         data:
           value: ""
+
   jottick_create_points_user:
     alias: 'JotTick: Create Points User'
     icon: mdi:account-plus
     sequence:
-      - service: jottick.create_points_user
+      - action: jottick.create_points_user
         data:
           name: "{{ states('input_text.jottick_points_new_user_name') }}"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_points_new_user_name
         data:
@@ -3810,7 +3882,7 @@ script:
         selector:
           text:
     sequence:
-      - service: jottick.delete_points_user
+      - action: jottick.delete_points_user
         data:
           user_id: "{{ user_id }}"
 
@@ -3824,12 +3896,12 @@ script:
         selector:
           text:
     sequence:
-      - service: jottick.adjust_user_points
+      - action: jottick.adjust_user_points
         data:
           user_id: "{{ user_id }}"
           amount: "{{ states('input_text.jottick_points_adjust_amount') | int(0) }}"
           reason: "{{ states('input_text.jottick_points_adjust_reason') }}"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id:
             - input_text.jottick_points_adjust_amount
@@ -3865,7 +3937,7 @@ script:
         selector:
           text:
     sequence:
-      - service: jottick.claim_item_points
+      - action: jottick.claim_item_points
         data:
           user_id: "{{ user_id }}"
           item_type: "{{ item_type }}"
@@ -3902,7 +3974,7 @@ script:
             min: 0
             max: 1000
     sequence:
-      - service: jottick.set_item_points
+      - action: jottick.set_item_points
         data:
           item_type: "{{ item_type }}"
           parent_id: "{{ parent_id }}"
@@ -3913,24 +3985,24 @@ script:
     alias: 'JotTick: Create Prize'
     icon: mdi:gift
     sequence:
-      - service: jottick.create_prize
+      - action: jottick.create_prize
         data:
           name: "{{ states('input_text.jottick_points_new_prize_name') }}"
           cost: "{{ states('input_number.jottick_points_new_prize_cost') | int(100) }}"
           description: "{{ states('input_text.jottick_points_new_prize_description') }}"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id:
             - input_text.jottick_points_new_prize_name
             - input_text.jottick_points_new_prize_description
         data:
           value: ""
-      - service: input_number.set_value
+      - action: input_number.set_value
         target:
           entity_id: input_number.jottick_points_new_prize_cost
         data:
           value: 100
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_points_show_add_prize_popup
 
@@ -3944,7 +4016,7 @@ script:
         selector:
           text:
     sequence:
-      - service: jottick.delete_prize
+      - action: jottick.delete_prize
         data:
           prize_id: "{{ prize_id }}"
 
@@ -3963,11 +4035,11 @@ script:
         selector:
           text:
     sequence:
-      - service: jottick.redeem_prize
+      - action: jottick.redeem_prize
         data:
           user_id: "{{ user_id }}"
           prize_id: "{{ prize_id }}"
-      - service: input_boolean.turn_off
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.jottick_points_show_redeem_popup
 
@@ -3981,7 +4053,7 @@ script:
         selector:
           text:
     sequence:
-      - service: jottick.reset_user_points
+      - action: jottick.reset_user_points
         data:
           user_id: "{{ user_id }}"
 
@@ -3995,7 +4067,7 @@ script:
         selector:
           text:
     sequence:
-      - service: jottick.add_points_admin
+      - action: jottick.add_points_admin
         data:
           admin_id: "{{ admin_id }}"
 
@@ -4009,7 +4081,7 @@ script:
         selector:
           text:
     sequence:
-      - service: jottick.remove_points_admin
+      - action: jottick.remove_points_admin
         data:
           admin_id: "{{ admin_id }}"
 
@@ -4026,7 +4098,7 @@ script:
               - condition: template
                 value_template: "{{ action == 'claim' }}"
             sequence:
-              - service: script.jottick_claim_item_points
+              - action: script.jottick_claim_item_points
                 data:
                   user_id: "{{ params[0] if params | length > 0 else '' }}"
                   item_type: "{{ params[1] if params | length > 1 else '' }}"
@@ -4036,7 +4108,7 @@ script:
               - condition: template
                 value_template: "{{ action == 'redeem' }}"
             sequence:
-              - service: script.jottick_redeem_prize
+              - action: script.jottick_redeem_prize
                 data:
                   user_id: "{{ params[0] if params | length > 0 else '' }}"
                   prize_id: "{{ params[1] if params | length > 1 else '' }}"
@@ -4044,31 +4116,31 @@ script:
               - condition: template
                 value_template: "{{ action == 'adjust' }}"
             sequence:
-              - service: script.jottick_adjust_user_points
+              - action: script.jottick_adjust_user_points
                 data:
                   user_id: "{{ params[0] if params | length > 0 else '' }}"
           - conditions:
               - condition: template
                 value_template: "{{ action == 'reset' }}"
             sequence:
-              - service: script.jottick_reset_user_points
+              - action: script.jottick_reset_user_points
                 data:
                   user_id: "{{ params[0] if params | length > 0 else '' }}"
           - conditions:
               - condition: template
                 value_template: "{{ action == 'delete_user' }}"
             sequence:
-              - service: script.jottick_delete_points_user
+              - action: script.jottick_delete_points_user
                 data:
                   user_id: "{{ params[0] if params | length > 0 else '' }}"
           - conditions:
               - condition: template
                 value_template: "{{ action == 'delete_prize' }}"
             sequence:
-              - service: script.jottick_delete_prize
+              - action: script.jottick_delete_prize
                 data:
                   prize_id: "{{ params[0] if params | length > 0 else '' }}"
-      - service: input_text.set_value
+      - action: input_text.set_value
         target:
           entity_id: input_text.jottick_points_action_data
         data:
@@ -4081,7 +4153,7 @@ script:
       - event: jottick_reminder_update
         event_data:
           configs: {}
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "JotTick"
           message: "All reminders cleared"
@@ -4094,7 +4166,7 @@ script:
       - event: jottick_recurring_update
         event_data:
           configs: {}
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "JotTick"
           message: "All recurring resets cleared"
@@ -4107,7 +4179,7 @@ script:
       - event: jottick_scheduled_notes_update
         event_data:
           schedules: {}
-      - service: persistent_notification.create
+      - action: persistent_notification.create
         data:
           title: "JotTick"
           message: "All scheduled notes cleared"
@@ -4117,10 +4189,10 @@ script:
     alias: "JotTick: Clear Points Users"
     icon: mdi:account-off
     sequence:
-      - event: jottick_points_users_update
-        event_data:
-          users: {}
-      - service: persistent_notification.create
+      - action: jottick.clear_points_data
+        data:
+          scope: users
+      - action: persistent_notification.create
         data:
           title: "JotTick"
           message: "All points users cleared"
@@ -4130,10 +4202,10 @@ script:
     alias: "JotTick: Clear Points History"
     icon: mdi:history
     sequence:
-      - event: jottick_points_history_update
-        event_data:
-          history: []
-      - service: persistent_notification.create
+      - action: jottick.clear_points_data
+        data:
+          scope: history
+      - action: persistent_notification.create
         data:
           title: "JotTick"
           message: "All points history cleared"
@@ -4143,10 +4215,10 @@ script:
     alias: "JotTick: Clear Prizes"
     icon: mdi:gift-off
     sequence:
-      - event: jottick_points_prizes_update
-        event_data:
-          prizes: []
-      - service: persistent_notification.create
+      - action: jottick.clear_points_data
+        data:
+          scope: prizes
+      - action: persistent_notification.create
         data:
           title: "JotTick"
           message: "All prizes cleared"
@@ -4156,10 +4228,10 @@ script:
     alias: "JotTick: Clear Achievements"
     icon: mdi:trophy-broken
     sequence:
-      - event: jottick_achievements_update
-        event_data:
-          achievements: []
-      - service: persistent_notification.create
+      - action: jottick.clear_points_data
+        data:
+          scope: achievements
+      - action: persistent_notification.create
         data:
           title: "JotTick"
           message: "All achievements cleared"
@@ -4169,11 +4241,369 @@ script:
     alias: "JotTick: Clear User Achievements"
     icon: mdi:medal
     sequence:
-      - event: jottick_user_achievements_update
-        event_data:
-          user_achievements: {}
-      - service: persistent_notification.create
+      - action: jottick.clear_points_data
+        data:
+          scope: user_achievements
+      - action: persistent_notification.create
         data:
           title: "JotTick"
           message: "All user achievements cleared"
           notification_id: jottick_clear
+
+  jottick_prune_deleted_configs:
+    alias: "JotTick: Prune Configs For Deleted Item"
+    mode: queued
+    max: 20
+    fields:
+      deleted_id:
+        description: "ID of the deleted list or task list"
+    sequence:
+      - condition: template
+        value_template: "{{ deleted_id is defined and deleted_id | string | trim not in ['', 'unknown', 'unavailable'] }}"
+      - variables:
+          rec_configs: "{{ state_attr('sensor.jottick_recurring', 'configs') or {} }}"
+          rem_configs: "{{ state_attr('sensor.jottick_reminders', 'configs') or {} }}"
+          rec_kept: >
+            {% set ns = namespace(result={}) %}
+            {% for key, val in (rec_configs if rec_configs is mapping else {}).items() %}
+              {% if key != deleted_id and not (val is mapping and val.get('parent_id') == deleted_id) %}
+                {% set ns.result = dict(ns.result, **{key: val}) %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.result }}
+          rem_kept: >
+            {% set ns = namespace(result={}) %}
+            {% for key, val in (rem_configs if rem_configs is mapping else {}).items() %}
+              {% if key != deleted_id and not (val is mapping and val.get('parent_id') == deleted_id) %}
+                {% set ns.result = dict(ns.result, **{key: val}) %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.result }}
+      - if:
+          - condition: template
+            value_template: "{{ rec_configs is mapping and rec_kept | length != rec_configs | length }}"
+        then:
+          - event: jottick_recurring_update
+            event_data:
+              configs: "{{ rec_kept }}"
+      - if:
+          - condition: template
+            value_template: "{{ rem_configs is mapping and rem_kept | length != rem_configs | length }}"
+        then:
+          - event: jottick_reminder_update
+            event_data:
+              configs: "{{ rem_kept }}"
+
+  jottick_quick_todo_today:
+    alias: "JotTick: Quick To Do Today"
+    icon: mdi:calendar-today
+    sequence:
+      - action: jottick.create_task
+        data:
+          title: "{{ now().strftime('%A') }} Tasks"
+
+  jottick_quick_note:
+    alias: "JotTick: Quick Note"
+    icon: mdi:note-plus
+    sequence:
+      - action: jottick.create_note
+        data:
+          title: "Note: {{ now().strftime('%H:%M') }}"
+          content: ""
+
+  jottick_quick_task_list:
+    alias: "JotTick: Quick Task List"
+    icon: mdi:clipboard-plus
+    sequence:
+      - action: jottick.create_task
+        data:
+          title: "Tasks {{ now().strftime('%m/%d') }}"
+
+  jottick_ai_read:
+    alias: "JotTick: Read Everything"
+    description: "Returns every JotTick list, task list and note with their items, completion, statuses and due dates. Call this first to learn the exact names before adding or changing anything."
+    icon: mdi:robot
+    mode: parallel
+    sequence:
+      - variables:
+          result: >
+            {% set ns = namespace(lists=[], tasks=[], notes=[]) %}
+            {% for s in integration_entities('jottick') | select('match', 'sensor[.]jottick_(list|task|note)_') | sort | expand %}
+              {% if s.state not in ['unavailable', 'unknown'] %}
+                {% if s.attributes.checklist_id is defined %}
+                  {% set ns.lists = ns.lists + [{'name': s.attributes.title, 'progress': s.state, 'items': (s.attributes.flat_items or []) | map(attribute='text') | list, 'done': (s.attributes.flat_items or []) | selectattr('completed', 'eq', true) | map(attribute='text') | list, 'due': (s.attributes.due_items or []) | map(attribute='text') | list}] %}
+                {% elif s.attributes.task_id is defined %}
+                  {% set ns2 = namespace(items=[]) %}
+                  {% for i in s.attributes.flat_items or [] %}
+                    {% set ns2.items = ns2.items + [{'task': i.text, 'status': i.status | default('todo'), 'due': i.dueDate | default('')}] %}
+                  {% endfor %}
+                  {% set ns.tasks = ns.tasks + [{'name': s.attributes.title, 'progress': s.state, 'statuses': (s.attributes.statuses or []) | map(attribute='id') | list, 'tasks': ns2.items}] %}
+                {% elif s.attributes.note_id is defined %}
+                  {% set content = s.attributes.content | default('', true) %}
+                  {% set locked = content.startswith('<!--ENC:') %}
+                  {% set ns.notes = ns.notes + [{'title': s.state, 'locked': locked, 'content': '' if locked else (content | replace('<!--MD-->', '') | striptags | truncate(500))}] %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+            {{ {'lists': ns.lists, 'task_lists': ns.tasks, 'notes': ns.notes} }}
+      - stop: ""
+        response_variable: result
+
+  jottick_ai_add_list_item:
+    alias: "JotTick: Add Item To List"
+    description: "Adds an item to a JotTick checklist, for example adding milk to the shopping list. The list is matched by name without caring about case."
+    icon: mdi:playlist-plus
+    mode: queued
+    fields:
+      list_name:
+        description: "Name of the list, for example Shopping List"
+        required: true
+        selector:
+          text:
+      item:
+        description: "Text of the item to add"
+        required: true
+        selector:
+          text:
+    sequence:
+      - variables:
+          query: "{{ list_name | default('') | lower | trim }}"
+          found: >
+            {% set ns = namespace(exact='', partial='') %}
+            {% for s in integration_entities('jottick') | select('match', 'sensor[.]jottick_list_') | expand %}
+              {% set t = s.attributes.title | default('') | lower %}
+              {% if query and t == query %}{% set ns.exact = s.attributes.checklist_id %}{% elif query and query in t and not ns.partial %}{% set ns.partial = s.attributes.checklist_id %}{% endif %}
+            {% endfor %}
+            {{ ns.exact or ns.partial }}
+      - if: "{{ not found or (item | default('') | trim) == '' }}"
+        then:
+          - variables:
+              result: "{{ {'ok': false, 'error': 'No list called ' ~ (list_name | default('')) ~ '. Call script.jottick_ai_read to see list names, or create the list first.'} }}"
+          - stop: ""
+            response_variable: result
+      - action: jottick.add_checklist_item
+        data:
+          checklist_id: "{{ found }}"
+          text: "{{ item | trim }}"
+      - variables:
+          result: "{{ {'ok': true, 'added': item | trim, 'list': list_name} }}"
+      - stop: ""
+        response_variable: result
+
+  jottick_ai_check_list_item:
+    alias: "JotTick: Check Or Uncheck List Item"
+    description: "Marks an item on a JotTick checklist as done or not done. The list and the item are matched by name without caring about case."
+    icon: mdi:checkbox-marked-outline
+    mode: queued
+    fields:
+      list_name:
+        description: "Name of the list"
+        required: true
+        selector:
+          text:
+      item:
+        description: "Text of the item"
+        required: true
+        selector:
+          text:
+      done:
+        description: "true to check the item off, false to uncheck it"
+        required: true
+        selector:
+          boolean:
+    sequence:
+      - variables:
+          query: "{{ list_name | default('') | lower | trim }}"
+          item_query: "{{ item | default('') | lower | trim }}"
+          match: >
+            {% set ns = namespace(id='', index='', text='') %}
+            {% for s in integration_entities('jottick') | select('match', 'sensor[.]jottick_list_') | expand %}
+              {% set t = s.attributes.title | default('') | lower %}
+              {% if query and not ns.id and (t == query or query in t) %}
+                {% for i in s.attributes.flat_items or [] %}
+                  {% if item_query and not ns.index and (i.text | lower == item_query or item_query in i.text | lower) %}
+                    {% set ns.id = s.attributes.checklist_id %}{% set ns.index = i.index_path %}{% set ns.text = i.text %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+            {{ {'id': ns.id, 'index': ns.index, 'text': ns.text} }}
+      - if: "{{ not match.id }}"
+        then:
+          - variables:
+              result: "{{ {'ok': false, 'error': 'Could not find that item on that list. Call script.jottick_ai_read to see what exists.'} }}"
+          - stop: ""
+            response_variable: result
+      - if: "{{ done | default(true) | bool }}"
+        then:
+          - action: jottick.check_item
+            data:
+              checklist_id: "{{ match.id }}"
+              item_index: "{{ match.index }}"
+        else:
+          - action: jottick.uncheck_item
+            data:
+              checklist_id: "{{ match.id }}"
+              item_index: "{{ match.index }}"
+      - variables:
+          result: "{{ {'ok': true, 'item': match.text, 'done': done | default(true) | bool} }}"
+      - stop: ""
+        response_variable: result
+
+  jottick_ai_add_task:
+    alias: "JotTick: Add Task"
+    description: "Adds a task to a JotTick task list. Status is todo, in_progress or completed (or a custom status id from script.jottick_ai_read)."
+    icon: mdi:clipboard-plus-outline
+    mode: queued
+    fields:
+      task_list:
+        description: "Name of the task list"
+        required: true
+        selector:
+          text:
+      task:
+        description: "Text of the task"
+        required: true
+        selector:
+          text:
+      status:
+        description: "Starting status, defaults to todo"
+        required: false
+        selector:
+          text:
+    sequence:
+      - variables:
+          query: "{{ task_list | default('') | lower | trim }}"
+          found: >
+            {% set ns = namespace(exact='', partial='') %}
+            {% for s in integration_entities('jottick') | select('match', 'sensor[.]jottick_task_') | expand %}
+              {% set t = s.attributes.title | default('') | lower %}
+              {% if query and t == query %}{% set ns.exact = s.attributes.task_id %}{% elif query and query in t and not ns.partial %}{% set ns.partial = s.attributes.task_id %}{% endif %}
+            {% endfor %}
+            {{ ns.exact or ns.partial }}
+      - if: "{{ not found or (task | default('') | trim) == '' }}"
+        then:
+          - variables:
+              result: "{{ {'ok': false, 'error': 'No task list called ' ~ (task_list | default('')) ~ '. Call script.jottick_ai_read to see task list names.'} }}"
+          - stop: ""
+            response_variable: result
+      - action: jottick.add_task_item
+        data:
+          task_id: "{{ found }}"
+          text: "{{ task | trim }}"
+          status: "{{ (status | default('todo', true) | lower | replace(' ', '_')) }}"
+      - variables:
+          result: "{{ {'ok': true, 'added': task | trim, 'task_list': task_list} }}"
+      - stop: ""
+        response_variable: result
+
+  jottick_ai_set_task_status:
+    alias: "JotTick: Set Task Status"
+    description: "Moves a task on a JotTick task list to a new status: todo, in_progress, completed, or a custom status id from script.jottick_ai_read."
+    icon: mdi:clipboard-arrow-right-outline
+    mode: queued
+    fields:
+      task_list:
+        description: "Name of the task list"
+        required: true
+        selector:
+          text:
+      task:
+        description: "Text of the task"
+        required: true
+        selector:
+          text:
+      status:
+        description: "New status"
+        required: true
+        selector:
+          text:
+    sequence:
+      - variables:
+          query: "{{ task_list | default('') | lower | trim }}"
+          item_query: "{{ task | default('') | lower | trim }}"
+          target: "{{ status | default('todo', true) | lower | replace(' ', '_') | replace('done', 'completed') | replace('to_do', 'todo') }}"
+          match: >
+            {% set ns = namespace(id='', index='', text='') %}
+            {% for s in integration_entities('jottick') | select('match', 'sensor[.]jottick_task_') | expand %}
+              {% set t = s.attributes.title | default('') | lower %}
+              {% if query and not ns.id and (t == query or query in t) %}
+                {% for i in s.attributes.flat_items or [] %}
+                  {% if item_query and not ns.index and (i.text | lower == item_query or item_query in i.text | lower) %}
+                    {% set ns.id = s.attributes.task_id %}{% set ns.index = i.index_path %}{% set ns.text = i.text %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+            {{ {'id': ns.id, 'index': ns.index, 'text': ns.text} }}
+      - if: "{{ not match.id }}"
+        then:
+          - variables:
+              result: "{{ {'ok': false, 'error': 'Could not find that task on that task list. Call script.jottick_ai_read to see what exists.'} }}"
+          - stop: ""
+            response_variable: result
+      - action: jottick.update_task_item_status
+        data:
+          task_id: "{{ match.id }}"
+          item_index: "{{ match.index }}"
+          status: "{{ target }}"
+      - variables:
+          result: "{{ {'ok': true, 'task': match.text, 'status': target} }}"
+      - stop: ""
+        response_variable: result
+
+  jottick_ai_create:
+    alias: "JotTick: Create List, Task List Or Note"
+    description: "Creates a new JotTick checklist, task list or note. kind is list, task_list or note. content is only used for notes."
+    icon: mdi:plus-box-multiple
+    mode: queued
+    fields:
+      kind:
+        description: "list, task_list or note"
+        required: true
+        selector:
+          select:
+            options:
+              - list
+              - task_list
+              - note
+      title:
+        description: "Title of the new list, task list or note"
+        required: true
+        selector:
+          text:
+      content:
+        description: "Text of the note (notes only)"
+        required: false
+        selector:
+          text:
+            multiline: true
+    sequence:
+      - if: "{{ (title | default('') | trim) == '' or kind not in ['list', 'task_list', 'note'] }}"
+        then:
+          - variables:
+              result: "{{ {'ok': false, 'error': 'A title and a kind of list, task_list or note are required.'} }}"
+          - stop: ""
+            response_variable: result
+      - choose:
+          - conditions: "{{ kind == 'list' }}"
+            sequence:
+              - action: jottick.create_checklist
+                data:
+                  title: "{{ title | trim }}"
+                  type: simple
+          - conditions: "{{ kind == 'task_list' }}"
+            sequence:
+              - action: jottick.create_task
+                data:
+                  title: "{{ title | trim }}"
+          - conditions: "{{ kind == 'note' }}"
+            sequence:
+              - action: jottick.create_note
+                data:
+                  title: "{{ title | trim }}"
+                  content: "{{ content | default('', true) }}"
+      - variables:
+          result: "{{ {'ok': true, 'created': kind, 'title': title | trim} }}"
+      - stop: ""
+        response_variable: result

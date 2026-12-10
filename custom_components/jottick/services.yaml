@@ -804,3 +804,486 @@ duplicate_task:
       required: false
       selector:
         text:
+
+create_points_user:
+  name: Create Points User
+  description: Create a new points user
+  fields:
+    name:
+      name: Name
+      required: true
+      selector:
+        text:
+    user_id:
+      name: User ID
+      description: Optional custom ID for the user
+      required: false
+      selector:
+        text:
+    linked_ha_user:
+      name: Linked Home Assistant User
+      description: Home Assistant user ID linked to this points user
+      required: false
+      selector:
+        text:
+    linked_device:
+      name: Linked Device
+      description: Notify service used for this user, for example notify.mobile_app_phone
+      required: false
+      selector:
+        text:
+
+update_points_user:
+  name: Update Points User
+  description: Update an existing points user
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      required: false
+      selector:
+        text:
+    linked_ha_user:
+      name: Linked Home Assistant User
+      description: Home Assistant user ID linked to this points user
+      required: false
+      selector:
+        text:
+    linked_device:
+      name: Linked Device
+      description: Notify service used for this user
+      required: false
+      selector:
+        text:
+
+delete_points_user:
+  name: Delete Points User
+  description: Delete a points user
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+
+adjust_user_points:
+  name: Adjust User Points
+  description: Add or remove points for a user
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+    amount:
+      name: Amount
+      description: Points to add, use a negative number to remove
+      required: true
+      selector:
+        number:
+          mode: box
+          step: 1
+    reason:
+      name: Reason
+      required: false
+      selector:
+        text:
+    admin_id:
+      name: Admin ID
+      description: Points admin ID performing the change
+      required: false
+      selector:
+        text:
+
+claim_item_points:
+  name: Claim Item Points
+  description: Award the points of a completed list or task item to a user
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+    item_type:
+      name: Item Type
+      required: true
+      selector:
+        select:
+          options:
+          - checklist
+          - task
+    parent_id:
+      name: Parent ID
+      description: Checklist or task list ID
+      required: true
+      selector:
+        text:
+    item_index:
+      name: Item Index
+      description: Index path of the item
+      required: true
+      selector:
+        text:
+    points:
+      name: Points
+      description: Overrides the item points
+      required: false
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: 0
+    claimed_by_admin:
+      name: Claimed By Admin
+      description: Admin ID approving the claim
+      required: false
+      selector:
+        text:
+
+set_item_points:
+  name: Set Item Points
+  description: Set the points value of a list or task item
+  fields:
+    item_type:
+      name: Item Type
+      required: true
+      selector:
+        select:
+          options:
+          - checklist
+          - task
+    parent_id:
+      name: Parent ID
+      description: Checklist or task list ID
+      required: true
+      selector:
+        text:
+    item_index:
+      name: Item Index
+      description: Index path of the item
+      required: true
+      selector:
+        text:
+    points:
+      name: Points
+      description: Leave empty to clear the points value
+      required: false
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: 0
+
+create_prize:
+  name: Create Prize
+  description: Create a prize that users can redeem with points
+  fields:
+    name:
+      name: Name
+      required: true
+      selector:
+        text:
+    cost:
+      name: Cost
+      description: Points needed to redeem
+      required: true
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: 0
+    description:
+      name: Description
+      required: false
+      selector:
+        text:
+          multiline: true
+    quantity:
+      name: Quantity
+      description: Number available, use -1 for unlimited
+      required: false
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: -1
+
+update_prize:
+  name: Update Prize
+  description: Update an existing prize
+  fields:
+    prize_id:
+      name: Prize ID
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      required: false
+      selector:
+        text:
+    cost:
+      name: Cost
+      required: false
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: 0
+    description:
+      name: Description
+      required: false
+      selector:
+        text:
+          multiline: true
+    quantity:
+      name: Quantity
+      description: Number available, use -1 for unlimited
+      required: false
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: -1
+
+delete_prize:
+  name: Delete Prize
+  description: Delete a prize
+  fields:
+    prize_id:
+      name: Prize ID
+      required: true
+      selector:
+        text:
+
+redeem_prize:
+  name: Redeem Prize
+  description: Redeem a prize for a user and deduct its cost
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+    prize_id:
+      name: Prize ID
+      required: true
+      selector:
+        text:
+
+set_points_admins:
+  name: Set Points Admins
+  description: Replace the list of points admins
+  fields:
+    admin_ids:
+      name: Admin IDs
+      description: List of points user IDs, or a comma separated string
+      required: true
+      selector:
+        object:
+
+add_points_admin:
+  name: Add Points Admin
+  description: Make a points user an admin
+  fields:
+    admin_id:
+      name: Admin ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+
+remove_points_admin:
+  name: Remove Points Admin
+  description: Remove admin rights from a points user
+  fields:
+    admin_id:
+      name: Admin ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+
+reset_user_points:
+  name: Reset User Points
+  description: Reset the points of a user to zero
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+    admin_id:
+      name: Admin ID
+      description: Points admin ID performing the change
+      required: false
+      selector:
+        text:
+
+deduct_user_points:
+  name: Deduct User Points
+  description: Deduct points from a user
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+    amount:
+      name: Amount
+      description: Points to deduct
+      required: false
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: 0
+    reason:
+      name: Reason
+      required: false
+      selector:
+        text:
+    admin_id:
+      name: Admin ID
+      description: Points admin ID performing the change
+      required: false
+      selector:
+        text:
+
+create_achievement:
+  name: Create Achievement
+  description: Create an achievement
+  fields:
+    name:
+      name: Name
+      required: true
+      selector:
+        text:
+    description:
+      name: Description
+      required: false
+      selector:
+        text:
+          multiline: true
+    points_threshold:
+      name: Points Threshold
+      description: Awarded automatically at this many lifetime points, use 0 for manual
+        award
+      required: false
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: 0
+    achievement_id:
+      name: Achievement ID
+      description: Optional custom ID
+      required: false
+      selector:
+        text:
+
+update_achievement:
+  name: Update Achievement
+  description: Update an existing achievement
+  fields:
+    achievement_id:
+      name: Achievement ID
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      required: false
+      selector:
+        text:
+    description:
+      name: Description
+      required: false
+      selector:
+        text:
+          multiline: true
+    points_threshold:
+      name: Points Threshold
+      required: false
+      selector:
+        number:
+          mode: box
+          step: 1
+          min: 0
+
+delete_achievement:
+  name: Delete Achievement
+  description: Delete an achievement
+  fields:
+    achievement_id:
+      name: Achievement ID
+      required: true
+      selector:
+        text:
+
+award_achievement:
+  name: Award Achievement
+  description: Award an achievement to a user
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+    achievement_id:
+      name: Achievement ID
+      required: true
+      selector:
+        text:
+    admin_id:
+      name: Admin ID
+      description: Points admin ID performing the change
+      required: false
+      selector:
+        text:
+
+revoke_achievement:
+  name: Revoke Achievement
+  description: Remove an awarded achievement from a user
+  fields:
+    user_id:
+      name: User ID
+      description: Points user ID
+      required: true
+      selector:
+        text:
+    achievement_id:
+      name: Achievement ID
+      required: true
+      selector:
+        text:
+
+clear_points_data:
+  name: Clear points data
+  description: Permanently clears one kind of points data. Clearing users also clears user achievements and points admins.
+  fields:
+    scope:
+      name: Scope
+      description: Which data to clear
+      required: true
+      example: history
+      selector:
+        select:
+          options:
+            - users
+            - history
+            - prizes
+            - achievements
+            - user_achievements
