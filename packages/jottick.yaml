@@ -14,8 +14,6 @@ recorder:
 
 input_text:
   jottick_due_date_action_data:
-input_text:
-  jottick_due_date_action_data:
     name: "Due Date Action Data"
     initial: ""
     max: 255
