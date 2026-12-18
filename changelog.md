@@ -1,5 +1,12 @@
 ### Changelog
 
+### 1.6.1 : 12/18/26
+* **Home Assistant review fixes**
+  * Fixed: removing an achievement with an image no longer blocks Home Assistant's event loop with file I/O. Thank you to @frenck
+  * Fixed: removing a note with an image no longer does any file I/O on Home Assistant's event loop. Thank you to @frenck
+* **Upgrade Information**
+  * Only custom_components/jottick/__init__.py and manifest.json changed
+
 ### 1.6.0 : 12/10/26
 * **Big security update. Please upgrade**
   * Locked down image uploads and file paths so nothing can be written or copied where it should not be; thanks @sparke17

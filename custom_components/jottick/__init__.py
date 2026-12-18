@@ -422,6 +422,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
+def _remove_achievement_images(img_path: str) -> None:
+    for ext in ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'):
+        try:
+            os.remove(img_path + ext)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            _LOGGER.error("Failed to delete achievement image %s: %s", img_path + ext, err)
+
+
 class JotTickCoordinator(DataUpdateCoordinator):
 
     def __init__(self, hass: HomeAssistant, store: Store, initial_data: dict):
@@ -512,15 +522,16 @@ class JotTickCoordinator(DataUpdateCoordinator):
             for note in self._data.get("notes", [])
             for img in note.get("images", [])
         }
-        images_path = os.path.realpath(self.hass.config.path(IMAGES_DIR))
-        paths = []
+        images_path = self.hass.config.path(IMAGES_DIR)
+        names = []
         for img in images:
             name = os.path.basename(img.get("filename") or "")
             if name and name not in in_use:
-                paths.append(os.path.join(images_path, name))
+                names.append(name)
 
         def remove_files():
-            for path in paths:
+            base = os.path.realpath(images_path)
+            for path in (os.path.join(base, name) for name in names):
                 try:
                     os.remove(path)
                 except FileNotFoundError:
@@ -528,7 +539,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 except OSError as err:
                     _LOGGER.error("Failed to delete image %s: %s", path, err)
 
-        if paths:
+        if names:
             await self.hass.async_add_executor_job(remove_files)
 
     async def create_note(self, title: str, content: str = "", note_id: str = None) -> dict:
@@ -1774,13 +1785,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
             if achievement["id"] == achievement_id:
                 if achievement.get("image"):
                     img_path = self.hass.config.path(POINTS_DIR, f"achievement_{achievement_id}")
-                    for ext in ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']:
-                        full_path = img_path + ext
-                        if os.path.exists(full_path):
-                            try:
-                                os.remove(full_path)
-                            except Exception:
-                                pass
+                    await self.hass.async_add_executor_job(_remove_achievement_images, img_path)
 
                 del achievements[i]
                 await self.async_save()

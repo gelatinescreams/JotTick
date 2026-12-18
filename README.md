@@ -29,7 +29,11 @@ A notes, checklists, task management, calendar and chore/gamification integratio
 ### Demo
 [Test drive the features at JotTick.com](https://jottick.com)
 
-### New 1.6.0 12/10/26
+### New 1.6.1 12/18/26
+* **Review fixes** :
+  * Fixed: removing an achievement with an image no longer blocks Home Assistant's event loop with file I/O. Thank you to @frenck
+  * Fixed: removing a note with an image no longer does any file I/O on Home Assistant's event loop. Thank you to @frenck
+### 1.6.0 12/10/26
 * **Big security update. Please upgrade**
   * Locked down image uploads and file paths so nothing can be written or copied where it should not be; thanks @sparke17
 * **Optional AI assistant support** : If you use an AI conversation agent in Home Assistant, new scripts let it read, add, check off and create lists, tasks and notes. Optional. [How to set it up](#ai-assistants)
