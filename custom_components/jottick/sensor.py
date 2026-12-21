@@ -13,6 +13,7 @@ import copy
 import logging
 
 from .const import DOMAIN
+from .scheduler import recurring_applies_on
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,34 +26,13 @@ def service_device_info(entry) -> DeviceInfo:
     )
 
 
-def recurring_applies_on(config: dict, now) -> bool:
-    days = config.get("days", "every_day") or "every_day"
-    weekday = now.weekday()
-    is_last_day = (now + timedelta(days=1)).day == 1
-    try:
-        monthly_day = int(config.get("monthly_day", 1) or 1)
-        yearly_month = int(config.get("yearly_month", 1) or 1)
-        yearly_day = int(config.get("yearly_day", 1) or 1)
-    except (TypeError, ValueError):
-        monthly_day, yearly_month, yearly_day = 1, 1, 1
-    if days == "weekdays":
-        return weekday < 5
-    if days == "weekends":
-        return weekday >= 5
-    if days == "monthly":
-        return now.day == monthly_day
-    if days == "monthly_last":
-        return is_last_day
-    if days == "quarterly":
-        return now.month in (1, 4, 7, 10) and now.day == monthly_day
-    if days == "quarterly_last":
-        return now.month in (3, 6, 9, 12) and is_last_day
-    if days == "yearly":
-        return now.month == yearly_month and now.day == yearly_day
-    if isinstance(days, str) and days.startswith("specific:"):
-        wanted = {d.strip() for d in days[len("specific:"):].split(",")}
-        return now.strftime("%a") in wanted
-    return True
+def stored_config(hass, coordinator, key: str, sensor: str, field: str) -> dict:
+    value = coordinator._data.get(key) if coordinator is not None else None
+    if isinstance(value, dict) and (value or key in coordinator._data.get("legacy_imported", [])):
+        return value
+    state = hass.states.get(sensor)
+    value = state.attributes.get(field) if state and state.attributes else None
+    return value if isinstance(value, dict) else {}
 
 
 def today_local_str() -> str:
@@ -116,6 +96,7 @@ def get_items_with_due_dates(items, today_str=None):
             is_overdue = due_date < today_str
             is_completed = item.get("completed", False) or item.get("status") == "completed"
             result.append({
+                "id": item.get("id"),
                 "text": item.get("text", ""),
                 "index_path": item.get("index_path"),
                 "dueDate": due_date,
@@ -262,18 +243,18 @@ class JotTickSensor(CoordinatorEntity, SensorEntity):
             return len(checklists)
         elif self._sensor_type == "total_items":
             total = 0
-            for checklist in checklists:
+            for checklist in checklists + tasks:
                 total += count_items_recursive(checklist.get("items", []))
             return total
         elif self._sensor_type == "completed_items":
             completed = 0
-            for checklist in checklists:
+            for checklist in checklists + tasks:
                 completed += count_completed_recursive(checklist.get("items", []))
             return completed
         elif self._sensor_type == "pending_items":
             total = 0
             completed = 0
-            for checklist in checklists:
+            for checklist in checklists + tasks:
                 items = checklist.get("items", [])
                 total += count_items_recursive(items)
                 completed += count_completed_recursive(items)
@@ -281,7 +262,7 @@ class JotTickSensor(CoordinatorEntity, SensorEntity):
         elif self._sensor_type == "completion_rate":
             total = 0
             completed = 0
-            for checklist in checklists:
+            for checklist in checklists + tasks:
                 items = checklist.get("items", [])
                 total += count_items_recursive(items)
                 completed += count_completed_recursive(items)
@@ -686,6 +667,11 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
         }
 
     def _get_color(self, color_input_entity: str, default_key: str) -> str:
+        settings = getattr(self.coordinator, "settings", None)
+        if settings is not None:
+            value = settings.get_by_entity(color_input_entity)
+            if isinstance(value, str) and value.startswith("#"):
+                return value
         try:
             state = self._hass.states.get(color_input_entity)
             if state and state.state and state.state not in ('unknown', 'unavailable'):
@@ -695,6 +681,11 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
         return self._colors.get(default_key, '#666666')
 
     def _get_toggle(self, toggle_entity: str, default: bool = True) -> bool:
+        settings = getattr(self.coordinator, "settings", None)
+        if settings is not None:
+            value = settings.get_by_entity(toggle_entity, default)
+            if isinstance(value, bool):
+                return value
         try:
             state = self._hass.states.get(toggle_entity)
             if state:
@@ -767,9 +758,8 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
                 })
         if show_note_reminders:
             try:
-                sched_sensor = self._hass.states.get('sensor.jottick_scheduled_notes')
-                if sched_sensor and sched_sensor.attributes:
-                    scheduled_notes = sched_sensor.attributes.get('schedules', {})
+                scheduled_notes = stored_config(self._hass, self.coordinator, 'scheduled_notes', 'sensor.jottick_scheduled_notes', 'schedules')
+                if scheduled_notes:
                     if isinstance(scheduled_notes, dict):
                         for sched_id, sched in scheduled_notes.items():
                             sched_time = sched.get('scheduled_time', '')
@@ -917,9 +907,8 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
                             'is_completed': is_completed
                         })
         try:
-            rec_sensor = self._hass.states.get('sensor.jottick_recurring')
-            if rec_sensor and rec_sensor.attributes:
-                recurring_configs = rec_sensor.attributes.get('configs', {})
+            recurring_configs = stored_config(self._hass, self.coordinator, 'recurring', 'sensor.jottick_recurring', 'configs')
+            if recurring_configs:
                 if isinstance(recurring_configs, dict):
                     for item_id, config in recurring_configs.items():
                         if not isinstance(config, dict):
@@ -928,13 +917,14 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
                         applies_today = recurring_applies_on(config, dt_util.now())
                         if applies_today and reset_times:
                             item_title = 'Recurring Reset'
+                            lookup_id = config.get('parent_id') or item_id
                             for c in checklists:
-                                if c.get('id') == item_id:
+                                if c.get('id') == lookup_id:
                                     item_title = c.get('title', item_title)
                                     break
                             else:
                                 for t in tasks:
-                                    if t.get('id') == item_id:
+                                    if t.get('id') == lookup_id:
                                         item_title = t.get('title', item_title)
                                         break
                             times_str = ', '.join(reset_times) if isinstance(reset_times, list) else str(reset_times)
@@ -950,9 +940,8 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
         except Exception as e:
             _LOGGER.debug("Error getting recurring configs: %s", e)
         try:
-            rem_sensor = self._hass.states.get('sensor.jottick_reminders')
-            if rem_sensor and rem_sensor.attributes:
-                reminder_configs = rem_sensor.attributes.get('configs', {})
+            reminder_configs = stored_config(self._hass, self.coordinator, 'reminders', 'sensor.jottick_reminders', 'configs')
+            if reminder_configs:
                 if isinstance(reminder_configs, dict):
                     today_dow = dt_util.now().weekday()
                     is_weekday = today_dow < 5
@@ -966,13 +955,14 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
                         )
                         if applies_today:
                             item_title = 'Reminder'
+                            lookup_id = config.get('parent_id') or item_id
                             for c in checklists:
-                                if c.get('id') == item_id:
+                                if c.get('id') == lookup_id:
                                     item_title = c.get('title', item_title)
                                     break
                             else:
                                 for t in tasks:
-                                    if t.get('id') == item_id:
+                                    if t.get('id') == lookup_id:
                                         item_title = t.get('title', item_title)
                                         break
                             interval = config.get('interval', '1 hour')

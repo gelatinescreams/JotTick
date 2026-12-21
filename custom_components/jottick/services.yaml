@@ -233,6 +233,35 @@ add_checklist_item:
       required: false
       selector:
         text:
+    parent_item_id:
+      name: Parent item ID
+      description: Add as a sub item under the item with this ID.
+      required: false
+      selector:
+        text:
+    due_date:
+      name: Due date
+      required: false
+      selector:
+        date:
+    due_time:
+      name: Due time
+      required: false
+      selector:
+        time:
+    points:
+      name: Points
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100000
+    assigned_to:
+      name: For
+      description: Points user ID
+      required: false
+      selector:
+        text:
 
 check_item:
   name: Check Item
@@ -245,7 +274,13 @@ check_item:
         text:
     item_index:
       name: Item Index
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
 
@@ -260,7 +295,13 @@ uncheck_item:
         text:
     item_index:
       name: Item Index
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
 
@@ -295,7 +336,13 @@ delete_checklist_item:
         text:
     item_index:
       name: Item Index
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
 
@@ -312,7 +359,13 @@ set_checklist_item_due_date:
     item_index:
       name: Item Index
       description: The index path of the item (e.g., "0" or "0.1" for nested)
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
     due_date:
@@ -350,7 +403,13 @@ clear_checklist_item_due_date:
     item_index:
       name: Item Index
       description: The index path of the item
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
 
@@ -366,7 +425,13 @@ update_checklist_item:
     item_index:
       name: Item Index
       description: The index path of the item (e.g., "0" or "0.1" for nested)
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
     text:
@@ -381,6 +446,12 @@ update_checklist_item:
       required: false
       selector:
         boolean:
+    assigned_to:
+      name: For
+      description: Points user ID. Leave empty to clear.
+      required: false
+      selector:
+        text:
 
 reorder_checklist_items:
   name: Reorder Checklist Items
@@ -394,10 +465,16 @@ reorder_checklist_items:
     item_indices:
       name: Item Indices
       description: Comma-separated list of item indices in new order (e.g., "2,0,1")
-      required: true
+      required: false
       selector:
         text:
-        
+    item_ids:
+      name: Item IDs
+      description: Item IDs in the new order. Use this or the item indices.
+      required: false
+      selector:
+        object:
+
 create_task:
   name: Create Task List
   description: Create a new task list
@@ -462,6 +539,35 @@ add_task_item:
       required: false
       selector:
         text:
+    parent_item_id:
+      name: Parent item ID
+      description: Add as a sub item under the item with this ID.
+      required: false
+      selector:
+        text:
+    due_date:
+      name: Due date
+      required: false
+      selector:
+        date:
+    due_time:
+      name: Due time
+      required: false
+      selector:
+        time:
+    points:
+      name: Points
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100000
+    assigned_to:
+      name: For
+      description: Points user ID
+      required: false
+      selector:
+        text:
 
 update_task_item_status:
   name: Update Task Item Status
@@ -474,7 +580,13 @@ update_task_item_status:
         text:
     item_index:
       name: Item Index
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
     status:
@@ -494,7 +606,13 @@ delete_task_item:
         text:
     item_index:
       name: Item Index
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
 
@@ -576,6 +694,12 @@ delete_task_status:
       required: true
       selector:
         text:
+    move_to:
+      name: Move items to
+      description: Status that items in the deleted column move to. Defaults to To Do.
+      required: false
+      selector:
+        text:
 
 set_task_item_due_date:
   name: Set Task Item Due Date
@@ -590,7 +714,13 @@ set_task_item_due_date:
     item_index:
       name: Item Index
       description: The index path of the item (e.g., "0" or "0.1" for nested)
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
     due_date:
@@ -628,7 +758,13 @@ clear_task_item_due_date:
     item_index:
       name: Item Index
       description: The index path of the item
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
 
@@ -644,7 +780,13 @@ update_task_item:
     item_index:
       name: Item Index
       description: The index path of the item (e.g., "0" or "0.1" for nested)
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
     text:
@@ -656,6 +798,12 @@ update_task_item:
     status:
       name: Status
       description: New status (cascades to children if "completed")
+      required: false
+      selector:
+        text:
+    assigned_to:
+      name: For
+      description: Points user ID. Leave empty to clear.
       required: false
       selector:
         text:
@@ -672,10 +820,16 @@ reorder_task_items:
     item_indices:
       name: Item Indices
       description: Comma-separated list of item indices in new order (e.g., "2,0,1")
-      required: true
+      required: false
       selector:
         text:
-        
+    item_ids:
+      name: Item IDs
+      description: Item IDs in the new order. Use this or the item indices.
+      required: false
+      selector:
+        object:
+
 import_ical:
   name: Import iCal
   description: Import events from an iCal/ICS URL
@@ -935,7 +1089,13 @@ claim_item_points:
     item_index:
       name: Item Index
       description: Index path of the item
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
     points:
@@ -975,7 +1135,13 @@ set_item_points:
     item_index:
       name: Item Index
       description: Index path of the item
-      required: true
+      required: false
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Stable item ID. Use this or the item index.
+      required: false
       selector:
         text:
     points:
@@ -1293,3 +1459,326 @@ clear_points_data:
             - prizes
             - achievements
             - user_achievements
+
+move_item:
+  name: Move Item
+  description: Move an item next to another item with the same parent
+  fields:
+    item_type:
+      name: Item type
+      required: true
+      selector:
+        select:
+          options:
+            - checklist
+            - task
+    parent_id:
+      name: List or task list ID
+      required: true
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      required: true
+      selector:
+        text:
+    previous_item_id:
+      name: Previous item ID
+      description: Place the item after this one. Leave empty to move it to the top.
+      required: false
+      selector:
+        text:
+
+set_reminder:
+  name: Set Reminder
+  description: Send repeating notifications while a list or task list has open items
+  fields:
+    item_id:
+      name: List or task list ID
+      required: true
+      selector:
+        text:
+    item_type:
+      name: Type
+      required: true
+      selector:
+        select:
+          options:
+            - checklist
+            - task
+    targets:
+      name: Notify services
+      description: Comma separated, for example notify.mobile_app_pixel
+      required: true
+      selector:
+        text:
+    interval:
+      name: Interval
+      required: false
+      selector:
+        select:
+          options:
+            - 30 minutes
+            - 1 hour
+            - 2 hours
+            - 4 hours
+            - 8 hours
+            - 12 hours
+            - Once a day
+    days:
+      name: Days
+      required: false
+      selector:
+        select:
+          options:
+            - every_day
+            - weekdays
+            - weekends
+    start:
+      name: Start time
+      required: false
+      selector:
+        time:
+    end:
+      name: End time
+      required: false
+      selector:
+        time:
+    custom_title:
+      name: Custom title
+      required: false
+      selector:
+        text:
+    custom_message:
+      name: Custom message
+      required: false
+      selector:
+        text:
+
+remove_reminder:
+  name: Remove Reminder
+  description: Stop the reminder for a list or task list
+  fields:
+    item_id:
+      name: List or task list ID
+      required: true
+      selector:
+        text:
+
+set_recurring:
+  name: Set Recurring Reset
+  description: Reset a list, task list or single item on a schedule
+  fields:
+    item_type:
+      name: Type
+      required: true
+      selector:
+        select:
+          options:
+            - checklist
+            - task
+            - checklist_item
+            - task_item
+    parent_id:
+      name: List or task list ID
+      required: true
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: Needed when resetting a single item
+      required: false
+      selector:
+        text:
+    reset_times:
+      name: Reset times
+      description: Comma separated, for example 06:00,18:00
+      required: true
+      selector:
+        text:
+    days:
+      name: Repeat
+      description: every_day, weekdays, weekends, monthly, monthly_last, quarterly, quarterly_last, yearly or specific:Mon,Wed
+      required: false
+      selector:
+        text:
+    monthly_day:
+      name: Day of month
+      description: Months without this day use their last day
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 31
+    yearly_month:
+      name: Month
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 12
+    yearly_day:
+      name: Day
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 31
+
+remove_recurring:
+  name: Remove Recurring Reset
+  description: Stop a recurring reset
+  fields:
+    key:
+      name: Key
+      description: The list or task list ID, or the key returned by set_recurring
+      required: true
+      selector:
+        text:
+
+schedule_note:
+  name: Schedule Note
+  description: Send a note as a notification at a set time
+  fields:
+    note_id:
+      name: Note ID
+      required: true
+      selector:
+        text:
+    targets:
+      name: Notify services
+      required: true
+      selector:
+        text:
+    scheduled_time:
+      name: When
+      required: true
+      selector:
+        datetime:
+    auto_delete:
+      name: Delete the note after sending
+      required: false
+      selector:
+        boolean:
+    title:
+      name: Title
+      required: false
+      selector:
+        text:
+    message:
+      name: Message
+      required: false
+      selector:
+        text:
+          multiline: true
+
+cancel_scheduled_note:
+  name: Cancel Scheduled Note
+  description: Cancel a scheduled note
+  fields:
+    schedule_id:
+      name: Schedule ID
+      required: true
+      selector:
+        text:
+
+send_note:
+  name: Send Note
+  description: Send a note as a notification now
+  fields:
+    note_id:
+      name: Note ID
+      required: true
+      selector:
+        text:
+    targets:
+      name: Notify services
+      required: true
+      selector:
+        text:
+
+set_user_device:
+  name: Set User Device
+  description: Save the notify service for a Home Assistant user
+  fields:
+    user_id:
+      name: User ID
+      required: true
+      selector:
+        text:
+    user_name:
+      name: User name
+      required: false
+      selector:
+        text:
+    device:
+      name: Notify service
+      required: true
+      selector:
+        text:
+
+remove_user_device:
+  name: Remove User Device
+  description: Forget the notify service saved for a user
+  fields:
+    user_id:
+      name: User ID
+      required: true
+      selector:
+        text:
+
+set_aliases:
+  name: Set Reminder Names
+  description: Names Assist can use for a device, such as mom or kitchen
+  fields:
+    names:
+      name: Names
+      description: Comma separated
+      required: true
+      selector:
+        text:
+    device:
+      name: Notify service
+      required: true
+      selector:
+        text:
+
+remove_aliases:
+  name: Remove Reminder Names
+  description: Remove one name, or every name for a device
+  fields:
+    device:
+      name: Notify service
+      required: false
+      selector:
+        text:
+    name:
+      name: Name
+      required: false
+      selector:
+        text:
+
+update_settings:
+  name: Update Settings
+  description: Change JotTick settings. Points settings need a points admin
+  fields:
+    settings:
+      name: Settings
+      description: For example points_enabled, points_default_list_item, calendar_week_start, calendar_show_imported, calendar_color_imported
+      required: true
+      selector:
+        object:
+
+clear_schedules:
+  name: Clear Schedules
+  description: Remove every reminder, repeat or scheduled note send. Needs a Home Assistant admin
+  fields:
+    scope:
+      name: What to clear
+      required: true
+      selector:
+        select:
+          options:
+            - reminders
+            - recurring
+            - scheduled_notes

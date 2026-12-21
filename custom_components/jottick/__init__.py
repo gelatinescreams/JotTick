@@ -15,33 +15,44 @@ from zoneinfo import ZoneInfo
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
-from homeassistant.helpers.http import KEY_HASS
+from homeassistant.helpers.http import KEY_AUTHENTICATED, KEY_HASS
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
+from .panel import async_register_panel, async_remove_panel
+from .scheduler import JotTickScheduler
+from .settings import POINTS_KEYS, JotTickSettings
 from .schemas import SERVICE_SCHEMAS
+from .websocket import async_register_websocket
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SENSOR, Platform.CALENDAR]
+PLATFORMS = [Platform.SENSOR, Platform.CALENDAR, Platform.TODO]
 
-IMAGES_DIR = "www/community/jottick/images"
+IMAGES_DIR = "jottick/images"
+LEGACY_IMAGES_DIR = "www/community/jottick/images"
+LEGACY_POINTS_DIR = "www/community/jottick/points"
+LEGACY_ROOT_DIR = "www/community/jottick"
+MEDIA_URL = "/api/jottick/media"
+LEGACY_IMAGES_URL = "/local/community/jottick/images/"
+LEGACY_POINTS_URL = "/local/community/jottick/points/"
 PRIVATE_DIR = "jottick"
 CALENDAR_DIR = "jottick/calendar"
 UPLOAD_TMP_DIR = "jottick/tmp"
 LEGACY_CALENDAR_DIR = "www/community/jottick/calendar"
-POINTS_DIR = "www/community/jottick/points"
+POINTS_DIR = "jottick/points"
 
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
 MIME_TO_EXT = {"jpeg": ".jpg", "jpg": ".jpg", "png": ".png", "gif": ".gif", "webp": ".webp", "bmp": ".bmp"}
@@ -55,6 +66,76 @@ _TAG_RE = re.compile(r"<[^>]*>")
 
 def generate_id() -> str:
     return str(uuid.uuid4())
+
+
+def generate_item_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def ensure_item_ids(items, seen=None) -> bool:
+    if seen is None:
+        seen = set()
+    changed = False
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not item_id or item_id in seen:
+            item_id = generate_item_id()
+            while item_id in seen:
+                item_id = generate_item_id()
+            item["id"] = item_id
+            changed = True
+        seen.add(item_id)
+        if item.get("children"):
+            if ensure_item_ids(item["children"], seen):
+                changed = True
+    return changed
+
+
+def _apply_due(item: dict, due_date, due_time) -> None:
+    if not due_date:
+        return
+    due_date = str(due_date)[:10]
+    try:
+        datetime.strptime(due_date, "%Y-%m-%d")
+    except ValueError as err:
+        raise ValueError("due_date must look like 2026-12-31") from err
+    item["dueDate"] = due_date
+    if due_time:
+        due_time = str(due_time)[:5]
+        if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", due_time):
+            raise ValueError("due_time must look like 18:30")
+        item["dueTime"] = due_time
+
+
+def set_item_status(item: dict, status: str) -> None:
+    if status == "completed":
+        if item.get("status") != "completed" or not item.get("completedAt"):
+            item["completedAt"] = now_iso()
+    else:
+        item.pop("completedAt", None)
+    item["status"] = status
+
+
+def regenerate_item_ids(items) -> None:
+    for item in items or []:
+        item["id"] = generate_item_id()
+        for key in ("points_claimed", "points_claimed_by", "points_claimed_at", "overdueNotified"):
+            item.pop(key, None)
+        if item.get("children"):
+            regenerate_item_ids(item["children"])
+
+
+def find_item_path(items, item_id: str, prefix: str = ""):
+    for i, item in enumerate(items or []):
+        path = f"{prefix}.{i}" if prefix else str(i)
+        if item.get("id") == item_id:
+            return path
+        found = find_item_path(item.get("children") or [], item_id, path)
+        if found is not None:
+            return found
+    return None
 
 
 def now_iso() -> str:
@@ -302,7 +383,7 @@ class JotTickUploadView(_JotTickView):
             image_record = {
                 "id": image_id,
                 "filename": safe_filename,
-                "url": f"/local/community/jottick/images/{safe_filename}",
+                "url": f"{MEDIA_URL}/images/{safe_filename}",
                 "caption": "",
                 "addedAt": now_iso(),
             }
@@ -340,6 +421,80 @@ class JotTickDeleteImageView(_JotTickView):
         except Exception:
             _LOGGER.exception("Delete image error")
             return web.json_response({"success": False, "error": "Delete failed"}, status=500)
+
+
+class JotTickMediaView(HomeAssistantView):
+    url = MEDIA_URL + "/{kind}/{filename}"
+    name = "api:jottick:media"
+    requires_auth = False
+
+    async def get(self, request, kind, filename):
+        if not request.get(KEY_AUTHENTICATED):
+            return web.Response(status=404)
+        folders = {"images": IMAGES_DIR, "points": POINTS_DIR}
+        if kind not in folders:
+            return web.Response(status=404)
+        name = os.path.basename(filename)
+        if name != filename or name.startswith(".") or os.path.splitext(name)[1].lower() not in ALLOWED_IMAGE_EXTENSIONS:
+            return web.Response(status=404)
+        hass = request.app[KEY_HASS]
+        base = os.path.realpath(hass.config.path(folders[kind]))
+        path = os.path.realpath(os.path.join(base, name))
+        if not path.startswith(base + os.sep):
+            return web.Response(status=404)
+        exists = await hass.async_add_executor_job(os.path.isfile, path)
+        if not exists:
+            return web.Response(status=404)
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+
+def _migrate_media_files(hass) -> int:
+    moved = 0
+    for legacy, target in ((LEGACY_IMAGES_DIR, IMAGES_DIR), (LEGACY_POINTS_DIR, POINTS_DIR)):
+        src = hass.config.path(legacy)
+        if not os.path.isdir(src):
+            continue
+        dst = hass.config.path(target)
+        os.makedirs(dst, exist_ok=True)
+        for name in os.listdir(src):
+            source = os.path.join(src, name)
+            if not os.path.isfile(source):
+                continue
+            destination = os.path.join(dst, name)
+            if os.path.exists(destination):
+                os.remove(source)
+            else:
+                shutil.move(source, destination)
+                moved += 1
+    for legacy in (LEGACY_IMAGES_DIR, LEGACY_POINTS_DIR, LEGACY_CALENDAR_DIR, LEGACY_ROOT_DIR):
+        path = hass.config.path(legacy)
+        try:
+            if os.path.isdir(path) and not os.listdir(path):
+                os.rmdir(path)
+        except OSError:
+            pass
+    return moved
+
+
+def _rewrite_media_urls(data: dict) -> bool:
+    changed = False
+
+    def fix(value):
+        nonlocal changed
+        if isinstance(value, str) and ("/local/community/jottick/" in value):
+            changed = True
+            return value.replace(LEGACY_IMAGES_URL, f"{MEDIA_URL}/images/").replace(LEGACY_POINTS_URL, f"{MEDIA_URL}/points/")
+        return value
+
+    for note in data.get("notes", []):
+        note["content"] = fix(note.get("content"))
+        for img in note.get("images", []) or []:
+            img["url"] = fix(img.get("url"))
+    for key in ("points_prizes", "achievements"):
+        for entry in data.get(key, []) or []:
+            if entry.get("image"):
+                entry["image"] = fix(entry["image"])
+    return changed
 
 
 class JotTickCalendarExportView(_JotTickView):
@@ -400,7 +555,7 @@ class _JotTickPointsImageView(_JotTickView):
             points_path = hass.config.path(POINTS_DIR)
             await hass.async_add_executor_job(_move_upload, tmp_path, points_path, safe_filename)
 
-            image_url = f"/local/community/jottick/points/{safe_filename}?v={generate_id()[:6]}"
+            image_url = f"{MEDIA_URL}/points/{safe_filename}?v={generate_id()[:6]}"
             target["image"] = image_url
             await coordinator.async_save()
             coordinator.hass.bus.async_fire(self.event, {self.collection.replace("points_", ""): coordinator._data.get(self.collection, [])})
@@ -438,7 +593,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.http.register_view(JotTickCalendarExportView())
     hass.http.register_view(JotTickPrizeUploadView())
     hass.http.register_view(JotTickAchievementUploadView())
+    hass.http.register_view(JotTickMediaView())
     async_setup_services(hass)
+    async_register_websocket(hass)
     return True
 
 
@@ -469,8 +626,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         _LOGGER.warning("Could not remove legacy export %s: %s", name, err)
 
     await hass.async_add_executor_job(prepare_dirs)
+    moved = await hass.async_add_executor_job(_migrate_media_files, hass)
+    if moved:
+        _LOGGER.info("Moved %s JotTick images out of the public www folder", moved)
+    if _rewrite_media_urls(stored_data):
+        await store.async_save(stored_data)
 
     coordinator = JotTickCoordinator(hass, entry, store, stored_data)
+    integration = await async_get_integration(hass, DOMAIN)
+    coordinator.version = str(integration.version or "0")
+    coordinator.scheduler = JotTickScheduler(hass, coordinator)
+    coordinator.settings = JotTickSettings(hass, coordinator)
     entry.runtime_data = coordinator
 
     @callback
@@ -480,6 +646,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(async_track_time_change(hass, _new_day, hour=0, minute=0, second=5))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await coordinator.scheduler.async_start()
+    entry.async_on_unload(coordinator.scheduler.async_stop)
+    await coordinator.settings.async_start()
+    entry.async_on_unload(coordinator.settings.async_stop)
+    await async_register_panel(hass, coordinator.version)
+    entry.async_on_unload(lambda: async_remove_panel(hass))
 
     return True
 
@@ -506,6 +678,9 @@ class JotTickCoordinator(DataUpdateCoordinator):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, store: Store, initial_data: dict):
         super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN)
         self.store = store
+        self.version = "0"
+        self.scheduler = None
+        self.settings = None
         self._data = initial_data
         self.tracked_item_ids = set()
         self.ical_calendar_entities = {}
@@ -555,9 +730,15 @@ class JotTickCoordinator(DataUpdateCoordinator):
 
         for checklist in self._data.get("checklists", []):
             fix_item_fields(checklist.get("items", []))
+            ensure_item_ids(checklist.get("items", []))
 
         for task in self._data.get("tasks", []):
             fix_item_fields(task.get("items", []))
+            ensure_item_ids(task.get("items", []))
+
+        for key in ("reminders", "recurring", "scheduled_notes", "user_devices", "aliases"):
+            if not isinstance(self._data.get(key), dict):
+                self._data[key] = {}
 
     def _format_data(self) -> dict:
         return {
@@ -669,6 +850,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
         for i, note in enumerate(self._data["notes"]):
             if note["id"] == note_id:
                 del self._data["notes"][i]
+                self._forget_configs(note_id)
                 await self._remove_unreferenced_images(note.get("images", []))
                 await self.async_save()
                 return True
@@ -719,7 +901,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 image_record = {
                     "id": image_id,
                     "filename": safe_filename,
-                    "url": f"/local/community/jottick/images/{safe_filename}",
+                    "url": f"{MEDIA_URL}/images/{safe_filename}",
                     "caption": caption,
                     "addedAt": now_iso(),
                 }
@@ -773,7 +955,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 image_record = {
                     "id": image_id,
                     "filename": safe_filename,
-                    "url": f"/local/community/jottick/images/{safe_filename}",
+                    "url": f"{MEDIA_URL}/images/{safe_filename}",
                     "caption": caption,
                     "addedAt": now_iso(),
                 }
@@ -866,20 +1048,22 @@ class JotTickCoordinator(DataUpdateCoordinator):
         for i, checklist in enumerate(self._data["checklists"]):
             if checklist["id"] == checklist_id:
                 del self._data["checklists"][i]
+                self._forget_configs(checklist_id)
                 await self.async_save()
                 return True
         raise ValueError(f"Checklist {checklist_id} not found")
 
-    async def add_checklist_item(self, checklist_id: str, text: str, status: str = None, parent_index: str = None, points: int = None, assigned_to: str = None) -> dict:
+    async def add_checklist_item(self, checklist_id: str, text: str, status: str = None, parent_index: str = None, points: int = None, assigned_to: str = None, due_date: str = None, due_time: str = None) -> dict:
         for checklist in self._data["checklists"]:
             if checklist["id"] == checklist_id:
-                new_item = {"text": text, "completed": False, "children": []}
+                new_item = {"id": generate_item_id(), "text": text, "completed": False, "children": [], "createdAt": now_iso()}
                 if status:
                     new_item["status"] = status
                 if points is not None:
                     new_item["points"] = points
                 if assigned_to:
                     new_item["assigned_to"] = assigned_to
+                _apply_due(new_item, due_date, due_time)
 
                 if parent_index is not None:
                     items = checklist["items"]
@@ -923,6 +1107,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
         target_list, idx = self._get_item_by_index(checklist["items"], item_index)
         item = target_list[idx]
         item["completed"] = True
+        item["completedAt"] = now_iso()
 
         claim_user = None
         item_points = item.get("points", 0)
@@ -932,7 +1117,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
             item_points = 0
         assigned_to = item.get("assigned_to", "")
         if item_points > 0 and not item.get("points_claimed"):
-            claim_user = user_id or assigned_to
+            claim_user = assigned_to or user_id
             if claim_user and claim_user in self._data["points_users"]:
                 item["points_claimed"] = True
                 item["points_claimed_by"] = claim_user
@@ -965,6 +1150,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
             raise ValueError(f"Checklist {checklist_id} not found")
         target_list, idx = self._get_item_by_index(checklist["items"], item_index)
         target_list[idx]["completed"] = False
+        target_list[idx].pop("completedAt", None)
         checklist["updatedAt"] = now_iso()
         await self.async_save()
         return True
@@ -972,6 +1158,8 @@ class JotTickCoordinator(DataUpdateCoordinator):
     async def check_all_items(self, checklist_id: str) -> bool:
         def check_recursive(items):
             for item in items:
+                if not item.get("completed"):
+                    item["completedAt"] = now_iso()
                 item["completed"] = True
                 if "children" in item and item["children"]:
                     check_recursive(item["children"])
@@ -988,6 +1176,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
         def uncheck_recursive(items):
             for item in items:
                 item["completed"] = False
+                item.pop("completedAt", None)
                 if "children" in item and item["children"]:
                     uncheck_recursive(item["children"])
         
@@ -1046,13 +1235,28 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 return True
         raise ValueError(f"Checklist {checklist_id} not found")
     
-    async def update_checklist_item(self, checklist_id: str, item_index: str, text: str = None, completed: bool = None) -> bool:
+    def _apply_assignee(self, item: dict, assigned_to) -> None:
+        if assigned_to is None:
+            return
+        if assigned_to == "":
+            item.pop("assigned_to", None)
+            return
+        if assigned_to not in self._data.get("points_users", {}):
+            raise ValueError(f"Points user {assigned_to} not found")
+        item["assigned_to"] = assigned_to
+
+    async def update_checklist_item(self, checklist_id: str, item_index: str, text: str = None, completed: bool = None, assigned_to: str = None) -> bool:
         for checklist in self._data["checklists"]:
             if checklist["id"] == checklist_id:
                 target_list, idx = self._get_item_by_index(checklist["items"], item_index)
+                self._apply_assignee(target_list[idx], assigned_to)
                 if text is not None:
                     target_list[idx]["text"] = text
                 if completed is not None:
+                    if completed and not target_list[idx].get("completed"):
+                        target_list[idx]["completedAt"] = now_iso()
+                    elif not completed:
+                        target_list[idx].pop("completedAt", None)
                     target_list[idx]["completed"] = completed
                 checklist["updatedAt"] = now_iso()
                 await self.async_save()
@@ -1106,18 +1310,20 @@ class JotTickCoordinator(DataUpdateCoordinator):
         for i, task in enumerate(self._data["tasks"]):
             if task["id"] == task_id:
                 del self._data["tasks"][i]
+                self._forget_configs(task_id)
                 await self.async_save()
                 return True
         raise ValueError(f"Task {task_id} not found")
 
-    async def add_task_item(self, task_id: str, text: str, status: str = "todo", parent_index: str = None, points: int = None, assigned_to: str = None) -> dict:
+    async def add_task_item(self, task_id: str, text: str, status: str = "todo", parent_index: str = None, points: int = None, assigned_to: str = None, due_date: str = None, due_time: str = None) -> dict:
         for task in self._data["tasks"]:
             if task["id"] == task_id:
-                new_item = {"text": text, "status": status, "children": []}
+                new_item = {"id": generate_item_id(), "text": text, "status": status, "children": [], "createdAt": now_iso()}
                 if points is not None:
                     new_item["points"] = points
                 if assigned_to:
                     new_item["assigned_to"] = assigned_to
+                _apply_due(new_item, due_date, due_time)
 
                 if parent_index is not None:
                     items = task["items"]
@@ -1139,7 +1345,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
             if task["id"] == task_id:
                 target_list, idx = self._get_item_by_index(task["items"], item_index)
                 item = target_list[idx]
-                item["status"] = status
+                set_item_status(item, status)
 
                 claim_user = None
                 if status == "completed":
@@ -1150,7 +1356,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
                         item_points = 0
                     assigned_to = item.get("assigned_to", "")
                     if item_points > 0 and not item.get("points_claimed"):
-                        claim_user = user_id or assigned_to
+                        claim_user = assigned_to or user_id
                         if claim_user and claim_user in self._data["points_users"]:
                             item["points_claimed"] = True
                             item["points_claimed_by"] = claim_user
@@ -1173,7 +1379,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
 
                     def cascade_complete(items):
                         for child in items:
-                            child["status"] = "completed"
+                            set_item_status(child, "completed")
                             if child.get("children"):
                                 cascade_complete(child["children"])
                     cascade_complete(item.get("children", []))
@@ -1227,18 +1433,93 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 raise ValueError(f"Status {status_id} not found")
         raise ValueError(f"Task {task_id} not found")
 
-    async def delete_task_status(self, task_id: str, status_id: str) -> bool:
+    async def delete_task_status(self, task_id: str, status_id: str, move_to: str = None) -> bool:
+        if status_id in ("todo", "completed"):
+            raise ValueError("The To Do and Completed statuses cannot be deleted")
         for task in self._data["tasks"]:
             if task["id"] == task_id:
                 statuses = task.get("statuses", [])
                 for i, status in enumerate(statuses):
                     if status["id"] == status_id:
+                        remaining = [s["id"] for s in statuses if s["id"] != status_id]
+                        target = move_to if move_to in remaining else ("todo" if "todo" in remaining else (remaining[0] if remaining else "todo"))
+
+                        def reassign(items):
+                            for item in items:
+                                if item.get("status") == status_id:
+                                    set_item_status(item, target)
+                                if item.get("children"):
+                                    reassign(item["children"])
+
+                        reassign(task.get("items", []))
                         del statuses[i]
                         task["updatedAt"] = now_iso()
                         await self.async_save()
                         return True
                 raise ValueError(f"Status {status_id} not found")
         raise ValueError(f"Task {task_id} not found")
+
+    def _default_points(self, kind: str) -> int:
+        if self.settings is None:
+            return 0
+        key = "points_default_task_item" if kind == "task" else "points_default_list_item"
+        try:
+            return int(self.settings.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _forget_configs(self, owner_id: str) -> None:
+        changed = set()
+        if self._data.get("reminders", {}).pop(owner_id, None) is not None:
+            changed.add("reminders")
+        recurring = self._data.get("recurring", {})
+        for key in [k for k, v in recurring.items() if k == owner_id or (isinstance(v, dict) and v.get("parent_id") == owner_id)]:
+            del recurring[key]
+            changed.add("recurring")
+        schedules = self._data.get("scheduled_notes", {})
+        for key in [k for k, v in schedules.items() if isinstance(v, dict) and v.get("note_id") == owner_id]:
+            del schedules[key]
+            changed.add("scheduled_notes")
+        if self.scheduler is not None:
+            for key in changed:
+                self.scheduler._publish(key)
+
+    def _parent_collection(self, item_type: str, parent_id: str) -> dict:
+        if item_type in ("checklist", "list"):
+            parent = self._get_checklist(parent_id)
+        elif item_type == "task":
+            parent = self._get_task(parent_id)
+        else:
+            raise ValueError(f"Unknown item type {item_type}")
+        if parent is None:
+            raise ValueError(f"{item_type.title()} {parent_id} not found")
+        return parent
+
+    def resolve_item_path(self, item_type: str, parent_id: str, item_id: str) -> str:
+        parent = self._parent_collection(item_type, parent_id)
+        path = find_item_path(parent.get("items", []), item_id)
+        if path is None:
+            raise ValueError(f"Item {item_id} not found")
+        return path
+
+    async def move_item(self, item_type: str, parent_id: str, item_id: str, previous_item_id: str = None) -> bool:
+        parent = self._parent_collection(item_type, parent_id)
+        path = find_item_path(parent.get("items", []), item_id)
+        if path is None:
+            raise ValueError(f"Item {item_id} not found")
+        siblings, idx = self._get_item_by_index(parent["items"], path)
+        item = siblings.pop(idx)
+        if previous_item_id:
+            prev_idx = next((i for i, x in enumerate(siblings) if x.get("id") == previous_item_id), None)
+            if prev_idx is None:
+                siblings.insert(idx, item)
+                raise ValueError("Items must share the same parent to be moved")
+            siblings.insert(prev_idx + 1, item)
+        else:
+            siblings.insert(0, item)
+        parent["updatedAt"] = now_iso()
+        await self.async_save()
+        return True
 
     async def set_task_item_due_date(
         self, 
@@ -1277,18 +1558,19 @@ class JotTickCoordinator(DataUpdateCoordinator):
                 return True
         raise ValueError(f"Task {task_id} not found")
     
-    async def update_task_item(self, task_id: str, item_index: str, text: str = None, status: str = None) -> bool:
+    async def update_task_item(self, task_id: str, item_index: str, text: str = None, status: str = None, assigned_to: str = None) -> bool:
         for task in self._data["tasks"]:
             if task["id"] == task_id:
                 target_list, idx = self._get_item_by_index(task["items"], item_index)
+                self._apply_assignee(target_list[idx], assigned_to)
                 if text is not None:
                     target_list[idx]["text"] = text
                 if status is not None:
-                    target_list[idx]["status"] = status
+                    set_item_status(target_list[idx], status)
                     if status == "completed":
                         def cascade_complete(items):
                             for item in items:
-                                item["status"] = "completed"
+                                set_item_status(item, "completed")
                                 if item.get("children"):
                                     cascade_complete(item["children"])
                         cascade_complete(target_list[idx].get("children", []))
@@ -1331,6 +1613,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
             if checklist["id"] == checklist_id:
                 new_checklist = copy.deepcopy(checklist)
                 new_checklist["id"] = generate_id()
+                regenerate_item_ids(new_checklist.get("items", []))
                 new_checklist["title"] = new_title or f"{checklist['title']} (copy)"
                 new_checklist["createdAt"] = now_iso()
                 new_checklist["updatedAt"] = now_iso()
@@ -1344,6 +1627,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
             if task["id"] == task_id:
                 new_task = copy.deepcopy(task)
                 new_task["id"] = generate_id()
+                regenerate_item_ids(new_task.get("items", []))
                 new_task["title"] = new_title or f"{task['title']} (copy)"
                 new_task["createdAt"] = now_iso()
                 new_task["updatedAt"] = now_iso()
@@ -1483,11 +1767,11 @@ class JotTickCoordinator(DataUpdateCoordinator):
                         raise ValueError(f"This item is assigned to {assigned_user.get('name', 'another user')}. Only they can claim it.")
 
                     if points is None:
-                        points = item.get("points", 1)
+                        points = item.get("points")
                         if points is not None and points != "":
                             points = int(points)
                         else:
-                            points = 1
+                            points = self._default_points("checklist")
 
                     if points == 0:
                         raise ValueError("This item has no points assigned")
@@ -1517,11 +1801,11 @@ class JotTickCoordinator(DataUpdateCoordinator):
                         raise ValueError(f"This item is assigned to {assigned_user.get('name', 'another user')}. Only they can claim it.")
 
                     if points is None:
-                        points = item.get("points", 5)
+                        points = item.get("points")
                         if points is not None and points != "":
                             points = int(points)
                         else:
-                            points = 5
+                            points = self._default_points("task")
 
                     if points == 0:
                         raise ValueError("This item has no points assigned")
@@ -2630,6 +2914,7 @@ class JotTickCoordinator(DataUpdateCoordinator):
 
 
 HA_ADMIN_SERVICES = {
+    "clear_schedules",
     "add_note_image_from_path",
     "import_ical",
     "remove_ical_import",
@@ -2671,9 +2956,21 @@ async def _caller_is_points_admin(hass, call: ServiceCall) -> bool:
 
 async def _check_permission(hass, name: str, call: ServiceCall) -> None:
     if name == "claim_item_points":
-        self_claim = hass.states.get("input_boolean.jottick_points_allow_self_claim")
-        if self_claim is None or self_claim.state != "off":
+        coordinator = get_active_coordinator(hass)
+        if coordinator is None or coordinator.settings is None:
+            self_claim = hass.states.get("input_boolean.jottick_points_allow_self_claim")
+            allowed = self_claim is None or self_claim.state != "off"
+        else:
+            allowed = bool(coordinator.settings.get("points_allow_self_claim"))
+        if allowed:
             return
+    elif name == "update_settings":
+        values = call.data.get("settings") or {}
+        if not isinstance(values, dict) or not POINTS_KEYS.intersection(values):
+            return
+        if call.context.user_id is None or await _caller_is_points_admin(hass, call):
+            return
+        raise Unauthorized(context=call.context)
     elif name not in HA_ADMIN_SERVICES and name not in POINTS_ADMIN_SERVICES:
         return
     user_id = call.context.user_id
@@ -2699,15 +2996,90 @@ def _to_int(value, label: str, optional: bool = False):
         raise ValueError(f"{label} must be a number") from err
 
 
+class _CallView:
+    def __init__(self, call: ServiceCall, data: dict):
+        self.data = data
+        self.context = call.context
+        self.return_response = call.return_response
+        self.domain = call.domain
+        self.service = call.service
+
+
+_NO_ID_RESOLVE = {
+    "move_item",
+    "set_reminder",
+    "remove_reminder",
+    "set_recurring",
+    "remove_recurring",
+}
+
+_ITEM_PARENT_KEYS = {
+    "checklist_id": "checklist",
+    "task_id": "task",
+}
+
+
+def _resolve_item_ids(coordinator, data: dict) -> dict:
+    if not any(k in data for k in ("item_id", "parent_item_id", "item_ids")):
+        return data
+    data = dict(data)
+    if data.get("item_type") and data.get("parent_id"):
+        item_type, parent_id = data["item_type"], data["parent_id"]
+    else:
+        item_type = parent_id = None
+        for key, kind in _ITEM_PARENT_KEYS.items():
+            if data.get(key):
+                item_type, parent_id = kind, data[key]
+                break
+    if item_type is None:
+        return data
+    if data.get("item_id") and not data.get("item_index"):
+        data["item_index"] = coordinator.resolve_item_path(item_type, parent_id, data["item_id"])
+    if data.get("parent_item_id") and not data.get("parent_index"):
+        data["parent_index"] = coordinator.resolve_item_path(item_type, parent_id, data["parent_item_id"])
+    if data.get("item_ids") and not data.get("item_indices"):
+        ids = data["item_ids"]
+        if isinstance(ids, str):
+            ids = [x.strip() for x in ids.split(",") if x.strip()]
+        data["item_indices"] = [coordinator.resolve_item_path(item_type, parent_id, x) for x in ids]
+    return data
+
+
+def _caller_points_user(coordinator, user_id: str):
+    if not user_id:
+        return None
+    for pid, puser in coordinator._data.get("points_users", {}).items():
+        if puser.get("linked_ha_user") == user_id:
+            return pid
+    return None
+
+
+def _response(result):
+    if result is None:
+        return {"success": True}
+    if isinstance(result, dict):
+        return result
+    if isinstance(result, bool):
+        return {"success": result}
+    return {"result": result}
+
+
 def _wrap_service(hass, name: str, handler):
     async def wrapped(call: ServiceCall):
         await _check_permission(hass, name, call)
-        if get_active_coordinator(hass) is None:
+        coordinator = get_active_coordinator(hass)
+        if coordinator is None:
             raise ServiceValidationError("JotTick is not loaded")
         try:
-            return await handler(call)
+            data = dict(call.data)
+            if name not in _NO_ID_RESOLVE:
+                data = _resolve_item_ids(coordinator, data)
+            result = await handler(_CallView(call, data))
         except (ValueError, KeyError, TypeError, IndexError) as err:
             raise ServiceValidationError(f"JotTick {name}: {err}") from err
+        if call.return_response:
+            return _response(copy.deepcopy(result) if isinstance(result, (dict, list)) else result)
+        return None
 
     return wrapped
 
@@ -2723,7 +3095,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         
     async def handle_create_note(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.create_note(
+        return await coordinator.create_note(
             title=call.data.get("title"),
             content=call.data.get("content", ""),
             note_id=call.data.get("note_id"),
@@ -2731,7 +3103,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_update_note(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_note(
+        return await coordinator.update_note(
             note_id=call.data.get("note_id"),
             title=call.data.get("title"),
             content=call.data.get("content"),
@@ -2739,11 +3111,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_delete_note(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_note(note_id=call.data.get("note_id"))
+        return await coordinator.delete_note(note_id=call.data.get("note_id"))
 
     async def handle_add_note_image(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.add_note_image(
+        return await coordinator.add_note_image(
             note_id=call.data.get("note_id"),
             image_data=call.data.get("image_data"),
             filename=call.data.get("filename"),
@@ -2752,7 +3124,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_add_note_image_from_path(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.add_note_image_from_path(
+        return await coordinator.add_note_image_from_path(
             note_id=call.data.get("note_id"),
             source_path=call.data.get("source_path"),
             caption=call.data.get("caption", ""),
@@ -2760,14 +3132,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_delete_note_image(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_note_image(
+        return await coordinator.delete_note_image(
             note_id=call.data.get("note_id"),
             image_id=call.data.get("image_id"),
         )
 
     async def handle_update_note_image_caption(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_note_image_caption(
+        return await coordinator.update_note_image_caption(
             note_id=call.data.get("note_id"),
             image_id=call.data.get("image_id"),
             caption=call.data.get("caption", ""),
@@ -2778,21 +3150,21 @@ def async_setup_services(hass: HomeAssistant) -> None:
         image_ids = call.data.get("image_ids", [])
         if isinstance(image_ids, str):
             image_ids = [x.strip() for x in image_ids.split(",")]
-        await coordinator.reorder_note_images(
+        return await coordinator.reorder_note_images(
             note_id=call.data.get("note_id"),
             image_ids=image_ids,
         )
       
     async def handle_create_checklist(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.create_checklist(
+        return await coordinator.create_checklist(
             title=call.data.get("title"),
             list_type=call.data.get("type", "simple"),
         )
 
     async def handle_update_checklist(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_checklist(
+        return await coordinator.update_checklist(
             checklist_id=call.data.get("checklist_id"),
             title=call.data.get("title"),
         )
@@ -2800,55 +3172,58 @@ def async_setup_services(hass: HomeAssistant) -> None:
     async def handle_check_all_items(call: ServiceCall):
         coordinator = get_coordinator()
         checklist_id = call.data["checklist_id"]
-        await coordinator.check_all_items(checklist_id)
+        return await coordinator.check_all_items(checklist_id)
 
     async def handle_uncheck_all_items(call: ServiceCall):
         coordinator = get_coordinator()
         checklist_id = call.data["checklist_id"]
-        await coordinator.uncheck_all_items(checklist_id)
+        return await coordinator.uncheck_all_items(checklist_id)
         
     async def handle_delete_checklist(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_checklist(checklist_id=call.data.get("checklist_id"))
+        return await coordinator.delete_checklist(checklist_id=call.data.get("checklist_id"))
 
     async def handle_add_checklist_item(call: ServiceCall):
         coordinator = get_coordinator()
         points = call.data.get("points")
         if points is not None:
             points = int(points) if str(points).strip() else None
-        await coordinator.add_checklist_item(
+        return await coordinator.add_checklist_item(
             checklist_id=call.data.get("checklist_id"),
             text=call.data.get("text"),
             status=call.data.get("status"),
             parent_index=call.data.get("parent_index"),
             points=points,
             assigned_to=call.data.get("assigned_to") or None,
+            due_date=call.data.get("due_date") or None,
+            due_time=call.data.get("due_time") or None,
         )
 
     async def handle_check_item(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.check_item(
+        return await coordinator.check_item(
             checklist_id=call.data.get("checklist_id"),
             item_index=str(call.data.get("item_index")),
+            user_id=_caller_points_user(coordinator, call.context.user_id),
         )
 
     async def handle_uncheck_item(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.uncheck_item(
+        return await coordinator.uncheck_item(
             checklist_id=call.data.get("checklist_id"),
             item_index=str(call.data.get("item_index")),
         )
 
     async def handle_delete_checklist_item(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_checklist_item(
+        return await coordinator.delete_checklist_item(
             checklist_id=call.data.get("checklist_id"),
             item_index=str(call.data.get("item_index")),
         )
 
     async def handle_set_checklist_item_due_date(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.set_checklist_item_due_date(
+        return await coordinator.set_checklist_item_due_date(
             checklist_id=call.data.get("checklist_id"),
             item_index=str(call.data.get("item_index")),
             due_date=call.data.get("due_date"),
@@ -2858,18 +3233,19 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_clear_checklist_item_due_date(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.clear_checklist_item_due_date(
+        return await coordinator.clear_checklist_item_due_date(
             checklist_id=call.data.get("checklist_id"),
             item_index=str(call.data.get("item_index")),
         )
     
     async def handle_update_checklist_item(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_checklist_item(
+        return await coordinator.update_checklist_item(
             checklist_id=call.data.get("checklist_id"),
             item_index=str(call.data.get("item_index")),
             text=call.data.get("text"),
             completed=call.data.get("completed"),
+            assigned_to=call.data.get("assigned_to"),
         )
 
     async def handle_reorder_checklist_items(call: ServiceCall):
@@ -2877,58 +3253,61 @@ def async_setup_services(hass: HomeAssistant) -> None:
         indices = call.data.get("item_indices", "")
         if isinstance(indices, str):
             indices = [i.strip() for i in indices.split(",")]
-        await coordinator.reorder_checklist_items(
+        return await coordinator.reorder_checklist_items(
             checklist_id=call.data.get("checklist_id"),
             item_indices=indices,
         )
         
     async def handle_create_task(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.create_task(title=call.data.get("title"))
+        return await coordinator.create_task(title=call.data.get("title"))
 
     async def handle_update_task(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_task(
+        return await coordinator.update_task(
             task_id=call.data.get("task_id"),
             title=call.data.get("title"),
         )
 
     async def handle_delete_task(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_task(task_id=call.data.get("task_id"))
+        return await coordinator.delete_task(task_id=call.data.get("task_id"))
 
     async def handle_add_task_item(call: ServiceCall):
         coordinator = get_coordinator()
         points = call.data.get("points")
         if points is not None:
             points = int(points) if str(points).strip() else None
-        await coordinator.add_task_item(
+        return await coordinator.add_task_item(
             task_id=call.data.get("task_id"),
             text=call.data.get("text"),
             status=call.data.get("status", "todo"),
             parent_index=call.data.get("parent_index"),
             points=points,
             assigned_to=call.data.get("assigned_to") or None,
+            due_date=call.data.get("due_date") or None,
+            due_time=call.data.get("due_time") or None,
         )
 
     async def handle_update_task_item_status(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_task_item_status(
+        return await coordinator.update_task_item_status(
             task_id=call.data.get("task_id"),
             item_index=str(call.data.get("item_index")),
             status=call.data.get("status"),
+            user_id=_caller_points_user(coordinator, call.context.user_id),
         )
 
     async def handle_delete_task_item(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_task_item(
+        return await coordinator.delete_task_item(
             task_id=call.data.get("task_id"),
             item_index=str(call.data.get("item_index")),
         )
 
     async def handle_create_task_status(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.create_task_status(
+        return await coordinator.create_task_status(
             task_id=call.data.get("task_id"),
             status_id=call.data.get("status_id"),
             label=call.data.get("label"),
@@ -2938,7 +3317,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_update_task_status(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_task_status(
+        return await coordinator.update_task_status(
             task_id=call.data.get("task_id"),
             status_id=call.data.get("status_id"),
             label=call.data.get("label"),
@@ -2948,14 +3327,101 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_delete_task_status(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_task_status(
+        return await coordinator.delete_task_status(
             task_id=call.data.get("task_id"),
             status_id=call.data.get("status_id"),
+            move_to=call.data.get("move_to") or None,
+        )
+
+    def get_scheduler():
+        return get_coordinator().scheduler
+
+    async def handle_set_reminder(call: ServiceCall):
+        return await get_scheduler().set_reminder(
+            item_id=call.data.get("item_id") or call.data.get("checklist_id") or call.data.get("task_id"),
+            item_type=call.data.get("item_type", "checklist"),
+            targets=call.data.get("targets"),
+            interval=call.data.get("interval") or "1 hour",
+            days=call.data.get("days") or "every_day",
+            start=call.data.get("start") or "08:00",
+            end=call.data.get("end") or "20:00",
+            custom_title=call.data.get("custom_title") or "",
+            custom_message=call.data.get("custom_message") or "",
+        )
+
+    async def handle_remove_reminder(call: ServiceCall):
+        return await get_scheduler().remove_reminder(call.data.get("item_id"))
+
+    async def handle_set_recurring(call: ServiceCall):
+        return await get_scheduler().set_recurring(
+            item_type=call.data.get("item_type"),
+            parent_id=call.data.get("parent_id"),
+            reset_times=call.data.get("reset_times"),
+            days=call.data.get("days") or "every_day",
+            item_id=call.data.get("item_id") or None,
+            monthly_day=call.data.get("monthly_day") or 1,
+            yearly_month=call.data.get("yearly_month") or 1,
+            yearly_day=call.data.get("yearly_day") or 1,
+        )
+
+    async def handle_remove_recurring(call: ServiceCall):
+        return await get_scheduler().remove_recurring(call.data.get("key"))
+
+    async def handle_schedule_note(call: ServiceCall):
+        return await get_scheduler().schedule_note(
+            note_id=call.data.get("note_id"),
+            targets=call.data.get("targets"),
+            scheduled_time=call.data.get("scheduled_time"),
+            auto_delete=bool(call.data.get("auto_delete", False)),
+            title=call.data.get("title") or None,
+            message=call.data.get("message"),
+        )
+
+    async def handle_cancel_scheduled_note(call: ServiceCall):
+        return await get_scheduler().cancel_scheduled_note(call.data.get("schedule_id"))
+
+    async def handle_send_note(call: ServiceCall):
+        return await get_scheduler().send_note(call.data.get("note_id"), call.data.get("targets"))
+
+    async def handle_set_user_device(call: ServiceCall):
+        return await get_scheduler().set_user_device(
+            call.data.get("user_id"), call.data.get("user_name") or "", call.data.get("device")
+        )
+
+    async def handle_remove_user_device(call: ServiceCall):
+        return await get_scheduler().remove_user_device(call.data.get("user_id"))
+
+    async def handle_set_aliases(call: ServiceCall):
+        return await get_scheduler().set_aliases(call.data.get("names"), call.data.get("device"))
+
+    async def handle_remove_aliases(call: ServiceCall):
+        return await get_scheduler().remove_aliases(call.data.get("device") or None, call.data.get("name") or None)
+
+    async def handle_update_settings(call: ServiceCall):
+        return await get_coordinator().settings.update(call.data.get("settings") or {})
+
+    async def handle_clear_schedules(call: ServiceCall):
+        scope = call.data.get("scope")
+        keys = {"reminders": "reminders", "recurring": "recurring", "scheduled_notes": "scheduled_notes"}
+        if scope not in keys:
+            raise ValueError("scope must be reminders, recurring or scheduled_notes")
+        coordinator = get_coordinator()
+        coordinator._data[keys[scope]] = {}
+        await coordinator.scheduler._commit(keys[scope])
+        return {"cleared": scope}
+
+    async def handle_move_item(call: ServiceCall):
+        coordinator = get_coordinator()
+        return await coordinator.move_item(
+            item_type=call.data.get("item_type"),
+            parent_id=call.data.get("parent_id"),
+            item_id=call.data.get("item_id"),
+            previous_item_id=call.data.get("previous_item_id") or None,
         )
 
     async def handle_set_task_item_due_date(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.set_task_item_due_date(
+        return await coordinator.set_task_item_due_date(
             task_id=call.data.get("task_id"),
             item_index=str(call.data.get("item_index")),
             due_date=call.data.get("due_date"),
@@ -2965,18 +3431,19 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_clear_task_item_due_date(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.clear_task_item_due_date(
+        return await coordinator.clear_task_item_due_date(
             task_id=call.data.get("task_id"),
             item_index=str(call.data.get("item_index")),
         )
     
     async def handle_update_task_item(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_task_item(
+        return await coordinator.update_task_item(
             task_id=call.data.get("task_id"),
             item_index=str(call.data.get("item_index")),
             text=call.data.get("text"),
             status=call.data.get("status"),
+            assigned_to=call.data.get("assigned_to"),
         )
 
     async def handle_reorder_task_items(call: ServiceCall):
@@ -2984,35 +3451,35 @@ def async_setup_services(hass: HomeAssistant) -> None:
         indices = call.data.get("item_indices", "")
         if isinstance(indices, str):
             indices = [i.strip() for i in indices.split(",")]
-        await coordinator.reorder_task_items(
+        return await coordinator.reorder_task_items(
             task_id=call.data.get("task_id"),
             item_indices=indices,
         )
 
     async def handle_duplicate_note(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.duplicate_note(
+        return await coordinator.duplicate_note(
             note_id=call.data.get("note_id"),
             new_title=call.data.get("new_title"),
         )
 
     async def handle_duplicate_checklist(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.duplicate_checklist(
+        return await coordinator.duplicate_checklist(
             checklist_id=call.data.get("checklist_id"),
             new_title=call.data.get("new_title"),
         )
 
     async def handle_duplicate_task(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.duplicate_task(
+        return await coordinator.duplicate_task(
             task_id=call.data.get("task_id"),
             new_title=call.data.get("new_title"),
         )
         
     async def handle_import_ical(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.import_ical(
+        return await coordinator.import_ical(
             url=call.data.get("url"),
             name=call.data.get("name"),
             auto_refresh=call.data.get("auto_refresh", True),
@@ -3020,18 +3487,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_remove_ical_import(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.remove_ical_import(
+        return await coordinator.remove_ical_import(
             url=call.data.get("url"),
             source_id=call.data.get("source_id"),
         )
 
     async def handle_refresh_ical_imports(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.refresh_ical_imports()
+        return await coordinator.refresh_ical_imports()
 
     async def handle_export_ical(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.export_ical(
+        return await coordinator.export_ical(
             filename=call.data.get("filename", "jottick_calendar"),
             include_notes=call.data.get("include_notes", True),
             include_lists=call.data.get("include_lists", True),
@@ -3041,7 +3508,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_create_points_user(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.create_points_user(
+        return await coordinator.create_points_user(
             name=call.data.get("name"),
             user_id=call.data.get("user_id"),
             linked_ha_user=call.data.get("linked_ha_user"),
@@ -3050,7 +3517,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_update_points_user(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_points_user(
+        return await coordinator.update_points_user(
             user_id=call.data.get("user_id"),
             name=call.data.get("name"),
             linked_ha_user=call.data.get("linked_ha_user"),
@@ -3059,11 +3526,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_delete_points_user(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_points_user(user_id=call.data.get("user_id"))
+        return await coordinator.delete_points_user(user_id=call.data.get("user_id"))
 
     async def handle_adjust_user_points(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.adjust_user_points(
+        return await coordinator.adjust_user_points(
             user_id=call.data.get("user_id"),
             amount=_to_int(call.data.get("amount"), "amount"),
             reason=call.data.get("reason", ""),
@@ -3077,7 +3544,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         if await _caller_is_points_admin(hass, call):
             points = _to_int(call.data.get("points"), "points", optional=True)
             claimed_by_admin = call.data.get("claimed_by_admin") or None
-        await coordinator.claim_item_points(
+        return await coordinator.claim_item_points(
             user_id=call.data.get("user_id"),
             item_type=call.data.get("item_type"),
             parent_id=call.data.get("parent_id"),
@@ -3088,7 +3555,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_set_item_points(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.set_item_points(
+        return await coordinator.set_item_points(
             item_type=call.data.get("item_type"),
             parent_id=call.data.get("parent_id"),
             item_index=str(call.data.get("item_index")),
@@ -3097,7 +3564,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_create_prize(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.create_prize(
+        return await coordinator.create_prize(
             name=call.data.get("name"),
             cost=_to_int(call.data.get("cost"), "cost"),
             description=call.data.get("description", ""),
@@ -3106,7 +3573,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_update_prize(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_prize(
+        return await coordinator.update_prize(
             prize_id=call.data.get("prize_id"),
             name=call.data.get("name"),
             cost=_to_int(call.data.get("cost"), "cost", optional=True),
@@ -3116,11 +3583,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_delete_prize(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_prize(prize_id=call.data.get("prize_id"))
+        return await coordinator.delete_prize(prize_id=call.data.get("prize_id"))
 
     async def handle_redeem_prize(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.redeem_prize(
+        return await coordinator.redeem_prize(
             user_id=call.data.get("user_id"),
             prize_id=call.data.get("prize_id"),
         )
@@ -3130,19 +3597,19 @@ def async_setup_services(hass: HomeAssistant) -> None:
         admin_ids = call.data.get("admin_ids", [])
         if isinstance(admin_ids, str):
             admin_ids = [x.strip() for x in admin_ids.split(",")]
-        await coordinator.set_points_admins(admin_ids=admin_ids)
+        return await coordinator.set_points_admins(admin_ids=admin_ids)
 
     async def handle_add_points_admin(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.add_points_admin(admin_id=call.data.get("admin_id"))
+        return await coordinator.add_points_admin(admin_id=call.data.get("admin_id"))
 
     async def handle_remove_points_admin(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.remove_points_admin(admin_id=call.data.get("admin_id"))
+        return await coordinator.remove_points_admin(admin_id=call.data.get("admin_id"))
 
     async def handle_reset_user_points(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.reset_user_points(
+        return await coordinator.reset_user_points(
             user_id=call.data.get("user_id"),
             admin_id=call.data.get("admin_id"),
         )
@@ -3152,7 +3619,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         amount = call.data.get("amount")
         if amount is not None:
             amount = int(amount) if str(amount).strip() else None
-        await coordinator.deduct_user_points(
+        return await coordinator.deduct_user_points(
             user_id=call.data.get("user_id"),
             amount=amount,
             reason=call.data.get("reason", ""),
@@ -3161,7 +3628,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_create_achievement(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.create_achievement(
+        return await coordinator.create_achievement(
             name=call.data.get("name"),
             description=call.data.get("description", ""),
             points_threshold=_to_int(call.data.get("points_threshold", 0), "points_threshold"),
@@ -3170,7 +3637,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_update_achievement(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.update_achievement(
+        return await coordinator.update_achievement(
             achievement_id=call.data.get("achievement_id"),
             name=call.data.get("name"),
             description=call.data.get("description"),
@@ -3179,11 +3646,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_delete_achievement(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.delete_achievement(achievement_id=call.data.get("achievement_id"))
+        return await coordinator.delete_achievement(achievement_id=call.data.get("achievement_id"))
 
     async def handle_award_achievement(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.award_achievement(
+        return await coordinator.award_achievement(
             user_id=call.data.get("user_id"),
             achievement_id=call.data.get("achievement_id"),
             admin_id=call.data.get("admin_id"),
@@ -3191,11 +3658,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_clear_points_data(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.clear_points_data(scope=call.data.get("scope"))
+        return await coordinator.clear_points_data(scope=call.data.get("scope"))
 
     async def handle_revoke_achievement(call: ServiceCall):
         coordinator = get_coordinator()
-        await coordinator.revoke_achievement(
+        return await coordinator.revoke_achievement(
             user_id=call.data.get("user_id"),
             achievement_id=call.data.get("achievement_id"),
         )
@@ -3263,9 +3730,27 @@ def async_setup_services(hass: HomeAssistant) -> None:
         "award_achievement": handle_award_achievement,
         "revoke_achievement": handle_revoke_achievement,
         "clear_points_data": handle_clear_points_data,
+        "move_item": handle_move_item,
+        "update_settings": handle_update_settings,
+        "clear_schedules": handle_clear_schedules,
+        "set_reminder": handle_set_reminder,
+        "remove_reminder": handle_remove_reminder,
+        "set_recurring": handle_set_recurring,
+        "remove_recurring": handle_remove_recurring,
+        "schedule_note": handle_schedule_note,
+        "cancel_scheduled_note": handle_cancel_scheduled_note,
+        "send_note": handle_send_note,
+        "set_user_device": handle_set_user_device,
+        "remove_user_device": handle_remove_user_device,
+        "set_aliases": handle_set_aliases,
+        "remove_aliases": handle_remove_aliases,
     }
 
     for name, handler in services.items():
         hass.services.async_register(
-            DOMAIN, name, _wrap_service(hass, name, handler), schema=SERVICE_SCHEMAS[name]
+            DOMAIN,
+            name,
+            _wrap_service(hass, name, handler),
+            schema=SERVICE_SCHEMAS[name],
+            supports_response=SupportsResponse.OPTIONAL,
         )

@@ -10,7 +10,7 @@ import logging
 import re
 
 from .const import DOMAIN
-from .sensor import service_device_info
+from .sensor import service_device_info, stored_config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -113,6 +113,13 @@ def _local_date(iso_value: str) -> date:
 
 
 def get_toggle(hass, entity_id, default=True):
+    from . import get_active_coordinator
+
+    settings = getattr(get_active_coordinator(hass), "settings", None)
+    if settings is not None:
+        value = settings.get_by_entity(entity_id, default)
+        if isinstance(value, bool):
+            return value
     state = hass.states.get(entity_id)
     if state:
         return state.state == "on"
@@ -275,9 +282,8 @@ class JotTickNoteRemindersCalendar(BaseJotTickCalendar):
         notes = self.coordinator.data.get("notes", [])
         note_lookup = {n.get("id"): n for n in notes}
 
-        sched_sensor = self._hass.states.get("sensor.jottick_scheduled_notes")
-        if sched_sensor and sched_sensor.attributes:
-            schedules = sched_sensor.attributes.get("schedules", {})
+        schedules = stored_config(self._hass, self.coordinator, "scheduled_notes", "sensor.jottick_scheduled_notes", "schedules")
+        if schedules:
             if isinstance(schedules, dict):
                 for sched_id, sched in schedules.items():
                     sched_time = sched.get("scheduled_time", "")

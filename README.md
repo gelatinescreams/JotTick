@@ -9,7 +9,7 @@
 
 A notes, checklists, task management, calendar and chore/gamification integration for Home Assistant. Includes iCal support, per device and list notification controls along with powerful recurring list functionality.
 
-![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12+-blue)
+![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11+-blue)
 
 ###### Notes Preview
 ![Notes Preview](assets/notes-preview.gif)
@@ -29,7 +29,18 @@ A notes, checklists, task management, calendar and chore/gamification integratio
 ### Demo
 [Test drive the features at JotTick.com](https://jottick.com)
 
-### New 1.6.2 12/18/26
+### New 2.0.0 12/21/26
+**A note before you update** : 1.6.2 went out first today as a security update on purpose. 2.0.0 moves JotTick to the newer Home Assistant and the new built in Marketplace (what HACS became), so it needs Home Assistant 2026.11 or newer. I know that leaves some LTS users behind. If you look at my commits you will see I work on hobby projects more this time of year, because all my bosses are MIA for a few weeks during the holidays, so this is when I update my own homelab and everything else. To those of you who remain on LTS, 1.6.2 is as far as we go. Thank you.
+
+* **JotTick in your sidebar** : A brand new JotTick page in the Home Assistant sidebar with Lists, Tasks (list or board), Notes, Calendar, Points, Stats and Settings.
+* **Knows who tapped** : Checking off an unassigned item with points now gives the points to the person linked to your Home Assistant user. Assigned items still pay the person they are for
+* **Runs on its own** : Reminders, repeats, scheduled notes and overdue alerts now run inside JotTick instead of 4 big automations. Your old settings move over by themselves
+* **Private photos** : Note, prize and achievement pictures moved out of the public `www` folder. You need to be signed in to see them
+* **To do lists** : Every list also shows up as a Home Assistant to do list, so the to do card, Assist and automations can use it
+* **Classic dashboard fixes** : Hide completed, the monthly day picker, 21st/22nd/23rd, Kanban grandkids, Markdown styles, calendar highlight, prize stock and long items. Full list in the [changelog](changelog.md)
+* **Upgrade Information** : Replace everything in custom_components/jottick/ and packages/jottick.yaml (or jottick_automations.yaml), then restart. The classic dashboard is optional now
+
+### 1.6.2 12/21/26
 * **Security** :
   * Fixed: prize and achievement image uploads, and setting points on an item, now need a Home Assistant admin or a linked points admin
   * Fixed: claiming points can no longer set its own point value or pretend to be an admin
@@ -93,160 +104,158 @@ A notes, checklists, task management, calendar and chore/gamification integratio
 - Admin controls for managing users, prizes and achievements
 
 ### Dashboard
-- Prebuilt dashboard with all features
+- JotTick page in the sidebar with every feature, no setup
+- Classic prebuilt dashboard still included if you like it
 - Follows your Home Assistant theme
 - Mobile friendly design
 
 ## Requirements
 
 ### Home Assistant
-- Version 2024.12 or newer
+- Version 2026.11 or newer
+- On an older Home Assistant? Stay on JotTick 1.6.2, it has the latest security fixes
 
-### HACS Frontend Components
-Install this via HACS → Frontend:
+### Marketplace Components
+Only needed for the classic dashboard. The JotTick sidebar page needs nothing extra. Install this from **Settings → Marketplace**:
 
 | Component | Required For |
 |-----------|--------------|
-| [html template card](https://github.com/PiotrMachowski/Home-Assistant-Lovelace-HTML-Jinja2-Template-card) | Every JotTick dashboard card |
+| [html template card](https://github.com/PiotrMachowski/Home-Assistant-Lovelace-HTML-Jinja2-Template-card) | Every classic dashboard card |
+
+The Marketplace adds the dashboard resource for you. If you manage dashboard resources in YAML, it shows you the line to add instead.
 
 ---
 
 ## Installation
 
-### Step 1: Add Custom Repository to HACS
+### Step 1: Install from the Marketplace
+HACS is built into Home Assistant now as the Marketplace (2026.11 and newer).
 
-1. Open Home Assistant
-2. Navigate to HACS in the sidebar
-3. Click the three dots menu (top right)
-4. Select "Custom repositories"
-5. Add the repository:
-6. Repository URL: https://github.com/gelatinescreams/JotTick
-7. Category: Integration
-8. Click "Add"
+1. Go to **Settings → Marketplace**
+2. Click **Add from link** in the top right
+3. Paste `https://github.com/gelatinescreams/JotTick` and click **Add**
+4. Open JotTick in the list and click **Install**
 
-### Step 2: Install the Integration
+The first time you add something from a link, the Marketplace asks you to connect a GitHub account. Just follow along.
 
-#### Option A: HACS (Recommended)
-1. Open HACS → Integrations
-2. Click the three dots menu → Custom repositories
-3. Add this repository URL and select "Integration"
-4. Search for "JotTick" and install
-5. Restart Home Assistant
-6. Continue to step 3
+Already had JotTick in HACS? It came over to the Marketplace by itself, nothing to redo. Updates show up like before.
 
-#### Option B: Manual
-1. Download the `jottick` folder from this repository
+#### Manual install
+1. Download the `custom_components/jottick` folder from this repository
 2. Copy it to `config/custom_components/jottick/`
 3. Restart Home Assistant
 
-### Step 3: Add the Integration
+### Step 2: Add the Integration
+The Marketplace usually opens the setup for you right after the install. If it did not, or you installed by hand:
 1. Go to **Settings → Devices & Services**
 2. Click **Add Integration**
 3. Search for "JotTick"
-4. Click to add.
+4. Click to add
 
-### Packages
+If Home Assistant needs a restart first, a repair under **Settings → System → Repairs** tells you and can restart for you.
+
+### Step 3: Open JotTick
+JotTick is in your sidebar now. That is it. No YAML, no dashboard to paste.
+
+---
+
+### Optional extras
+Everything below is only for the classic dashboard and the AI scripts. Skip it if you only use the sidebar page.
+
+#### Packages
 1. It is highly recommended to use the package system. More information from Home Assistant about it [here](https://www.home-assistant.io/docs/configuration/packages/)
-2. If you use the package system, copy `packages/jottick.yaml` into your packages folder and skip to step 7.
-3. The package includes a `recorder:` exclude block for the large JotTick sensors. If your `configuration.yaml` already has its own `recorder: exclude:` section, move those JotTick entries into it and remove the block from the package, since Home Assistant cannot merge two `recorder` sections.
+2. Copy `packages/jottick.yaml` into your packages folder and restart. That gives you the helpers, scripts and automations in one go
+3. The package includes a `recorder:` exclude block for the large JotTick sensors. If your `configuration.yaml` already has its own `recorder: exclude:` section, move those JotTick entries into it and remove the block from the package, since Home Assistant cannot merge two `recorder` sections
 
-### Step 4: Install Helper Entities
-1. Copy the contents of `jottick_input_helpers.yaml` to your `configuration.yaml` or packages folder
-2. Restart Home Assistant (or reload Input helpers)
+#### Not using packages?
+1. Copy `jottick_input_helpers.yaml` into your `configuration.yaml` and reload Input helpers
+2. Copy `jottick_scripts.yaml` into your scripts and reload Scripts
+3. Copy `jottick_automations.yaml` into your automations and reload Automations
 
-### Step 5: Install Scripts
-1. Copy the contents of `jottick_scripts.yaml` to your scripts configuration
-2. Reload Scripts (Developer Tools → YAML → Reload Scripts)
-
-### Step 6: Install Automations
-1. Copy the contents of `jottick_automations.yaml` to your automations configuration
-2. Reload Automations (Developer Tools → YAML → Reload Automations)
-
-### Step 7: Create the Dashboard
-1. Go to **Settings → Dashboards**
-2. Click **Add Dashboard**
+#### Classic dashboard
+1. Install the html template card (see [Marketplace Components](#marketplace-components))
+2. Go to **Settings → Dashboards** and click **Add Dashboard**
 3. Name it "Notes AND Lists AND tasks OMG" (or whatever you prefer)
-4. Open the new dashboard
-5. Click the three dots menu → **Edit Dashboard**
-6. Click the three dots again → **Raw configuration editor**
-7. Paste the entire contents of `jottick_dashboard.yaml`
-8. Save
+4. Open it, click the three dots → **Edit Dashboard**, then the three dots again → **Raw configuration editor**
+5. Paste the entire contents of `jottick_dashboard.yaml` and save
+
+#### Assist and voice
+The voice commands live in `custom_sentences/` and `intent_script.yaml`. See [assist_README.md](assist_README.md) for the setup and what you can say.
+
+---
+
+### Upgrading from 1.6.x
+1. Replace everything in `custom_components/jottick/`
+2. If you use the package or the split YAML files, replace `packages/jottick.yaml` (or `jottick_automations.yaml`). Four automations are gone because JotTick runs reminders, repeats and scheduled notes itself now
+3. Using the classic dashboard? Replace it with the new `jottick_dashboard.yaml` too
+4. Restart Home Assistant
+
+Your reminders, repeats, scheduled notes, phones and Assist names come over by themselves. Your photos move from `www/community/jottick` to a private folder by themselves too. If you forget step 2, JotTick notices the old automations are still on and leaves those jobs to them so nothing fires twice.
 
 ---
 
 ## Usage
+Everything happens on the JotTick page in your sidebar. Tabs across the top: Lists, Tasks, Notes, Calendar, Points, Stats and Settings. On a phone the tabs turn into icons.
 
-### Notes
+Tip: the **⋮** button next to anything opens everything you can do with it. The **＋** at the top makes a new list, task list or note, or one from a template (Shopping List, Packing List, To Do Today, Quick Note, Reminder note, Meal Plan).
 
-**Create a Note:**
-1. Go to the Notes tab
-2. Enter a title and content
-3. Click **Create**
-
-**Edit a Note:**
-1. Click **Edit** on any note card
-2. Modify the title or content (no character limit!)
-3. Click **Save**
-
-**Send to Device:**
-1. Click **Send** on any note card
-2. Select one or more devices
-3. Click **Send Note**
-
-### Checklists
-
-**Create a Checklist:**
-Use the service `jottick.create_checklist` with a title:
-```yaml
-service: jottick.create_checklist
-data:
-  title: "Grocery List"
-```
-
-**Add Items:**
-Type in the "Add new item..." field and click **Add Item**
-
-**Check/Uncheck Items:**
-Click the checkbox next to any item
-
-**Set Up Recurring Reset:**
-1. Click **Reset** on a checklist card
-2. Select which days to reset
-3. Choose a preset time or enter custom times (comma separated, 24h format)
-4. Click **Save**
-
-**Set Up Reminders:**
-1. Click **Remind** on a checklist card
-2. Select target devices
-3. Set interval, active hours, and days
-4. Click **Save**
+### Lists
+* **New list** : click **+ New list**
+* **Add items** : type in the box and press Enter. The **▾** next to it lets you set a due date, time, who it is for and points in one go
+* **Check off** : tap the checkbox
+* **Rename** : tap the text, change it, press Enter
+* **Sub items** : **⋮** on an item → **Add a sub item**
+* **Reorder** : drag the handle, or **⋮** → **Move up / Move down**
+* **Due dates** : **⋮** → **Set a due date**. Turn on "Notify when overdue" to get a heads up on your phone when it is late
+* **Repeat one item** : **⋮** → **Repeat this item**. Every day, weekdays, weekends, certain days, monthly, quarterly or yearly, at one or more times. Use Quick pick for the usual ones like twice a day or every 6 hours
+* **Claim points for someone** : **⋮** → **Claim points for someone**. Handy on a shared tablet
+* **Repeat the whole list** : list **⋮** → **Repeat**. Every item gets unchecked at the times you pick
+* **Reminders** : list **⋮** → **Reminder**. Pick phones, how often and the hours. You get nagged while there are open items
+* **Filters** : All, Open, Due today, Overdue and Mine (items assigned to you). Hide done hides checked items
+* **Check all / Uncheck all / Duplicate / Delete** : all in the list **⋮**
+* **Deleted something by mistake?** Hit **Undo** on the message at the bottom
 
 ### Tasks
+Same as Lists, plus statuses.
+* **List or Board** : switch with the buttons under the add box. The board can be side by side or stacked, and cards show their sub items
+* **Hide done** works here too
+* **Starting status** : the **▾** next to the add box lets you pick the status a new task starts in
+* **Change status** : use the dropdown on the item, or drag the card to another column on the board
+* **On a phone** : tap a card and pick **Move to ...**
+* **Columns** : **+ Column** on the board. Column **⋮** lets you rename, recolor, move or delete it. Deleting a column moves its cards to the column you pick. To Do and Completed always stay
+* **Cascade completion** : marking a task Completed also completes its sub items
 
-**Create a Task List:**
-Use the service `jottick.create_task` with a title:
-```yaml
-service: jottick.create_task
-data:
-  title: "Project Tasks"
-```
+### Notes
+* **New note** : click **+ New note**, add a title and write. Markdown is the default (`**bold**`, `# heading`, `- [ ] task`), or switch to HTML
+* **Photos** : **Add photos** while writing, or note **⋮** → **Add photos** later. Tap a photo to caption it, move it or delete it
+* **Lock** : tick "Lock with a password" while writing, or note **⋮** → **Lock with a password**. Nobody can read it without the password and it cannot be recovered, so do not forget it
+* **Search** : the search box looks through titles and text (locked notes only once you unlock them)
+* **Send to a phone** : note **⋮** → **Send to a phone now**, or **Schedule a send** for later. You can have the note delete itself after it is sent
 
-**Add Items:**
-Type in the "Add new task..." field, select a status, and click **Add Item**
+### Calendar
+* Shows due dates from lists and tasks, imported calendars and scheduled note sends
+* Tap a day to see what is on it and the next two weeks under the calendar
+* **+ Add item due** puts a new item on any list or task list, due that day
+* Each person gets their own month, so flipping months does not move everyone else's calendar
+* Shows when notes, lists and task lists were created or edited too. Pick what shows, the colors and whether weeks start on Sunday or Monday under **Settings → Calendar look**
 
-**Add SubTasks:**
-Click the **+** button on any task item to add a subtask beneath it
+### Points
+* **My points** : your balance, what you earned in total and how close you are to the next prize. Shows up once your Home Assistant user is linked to a points person
+* **Prize shop** : redeem prizes. Pick **Who is buying** to redeem for someone else. Out of stock and cannot afford are shown right on the prize
+* **Leaderboard** and **History**
+* **Everyone's achievements** : who earned what, with the pictures. Points admins can take one back from here
+* **Manage** (points admins only) : people, prizes, achievements, pictures, adding or removing points, who is a points admin, and the points settings (on or off, show on lists and tasks, self claim, leaderboard, history and default points)
+* Checking off an item with points pays the person it is for. If nobody is assigned, it pays the person linked to whoever tapped it
 
-**Change Status:**
-Use the dropdown on any task item to change its status
+### Settings
+* Every reminder, repeat and scheduled send in one place
+* Save your phone and add names for Assist ("remind mom...")
+* Import, refresh or remove iCal calendars (admins) and download an iCal file with the name and parts you pick
+* Calendar look: week start, what shows and the colors
+* Clear all reminders, repeats or scheduled sends, and clear points data (admins)
 
-**Cascade Completion:**
-When you mark a task as "Completed", all its direct subtasks are also marked completed
-
-**Custom Statuses:**
-1. Click **Columns** on a task card
-2. Add new statuses with custom labels
-3. Reorder or delete existing statuses
+### Classic dashboard
+Still works the same as before if you installed it. Everything you do there shows up on the sidebar page and the other way around.
 
 ---
 
@@ -263,9 +272,9 @@ When you mark a task as "Completed", all its direct subtasks are also marked com
 | `jottick.delete_note_image` | Delete image from note |
 | `jottick.update_note_image_caption` | Update image caption |
 | `jottick.reorder_note_images` | Reorder images in note |
-| `script.jottick_send_note_to_devices` | Send note to selected devices |
-| `script.jottick_schedule_note` | Schedule note for future delivery |
-| `script.jottick_cancel_scheduled_note` | Cancel a scheduled send |
+| `jottick.send_note` | Send a note to phones now |
+| `jottick.schedule_note` | Send a note at a set time |
+| `jottick.cancel_scheduled_note` | Cancel a scheduled send |
 
 ### Checklists
 | Service | Description |
@@ -279,9 +288,10 @@ When you mark a task as "Completed", all its direct subtasks are also marked com
 | `jottick.uncheck_item` | Mark item as unchecked |
 | `jottick.set_checklist_item_due_date` | Set due date on item |
 | `jottick.clear_checklist_item_due_date` | Remove due date from item |
-| `script.jottick_reset_checklist` | Uncheck all items |
 | `jottick.check_all_items` | Mark all items as checked |
 | `jottick.uncheck_all_items` | Mark all items as unchecked |
+| `jottick.update_checklist_item` | Rename, check or assign an item |
+| `jottick.move_item` | Move an item next to another one |
 
 ### Tasks
 | Service | Description |
@@ -296,8 +306,20 @@ When you mark a task as "Completed", all its direct subtasks are also marked com
 | `jottick.clear_task_item_due_date` | Remove due date from item |
 | `jottick.create_task_status` | Add custom status column |
 | `jottick.update_task_status` | Update a status column |
-| `jottick.delete_task_status` | Remove a status column |
-| `script.jottick_reset_task` | Reset all items to "todo" |
+| `jottick.delete_task_status` | Remove a status column. Its items move to To Do or the column you pick |
+| `jottick.update_task_item` | Rename, change status or assign an item |
+
+### Reminders and Repeats
+| Service | Description |
+|---------|-------------|
+| `jottick.set_reminder` | Nag phones while a list or task list has open items |
+| `jottick.remove_reminder` | Turn a reminder off |
+| `jottick.set_recurring` | Reset a list, task list or one item on a schedule |
+| `jottick.remove_recurring` | Stop a repeat |
+| `jottick.set_user_device` | Save which phone belongs to a Home Assistant user |
+| `jottick.set_aliases` | Names Assist can use for a phone, like mom or kitchen |
+
+Items now have a stable `item_id`. Every item service takes `item_id` instead of `item_index`, and `item_index` still works. Every service can also return its result (`return_response: true`).
 
 ### Calendar & iCal
 | Service | Description |
@@ -365,9 +387,9 @@ All data is stored locally in:
 config/.storage/jottick_data
 ```
 
-This file contains all your notes, checklists, and tasks in JSON format. Back up this file to preserve your data.
+This file has all your notes, lists, tasks, points, reminders and repeats in JSON. Back up this file to keep your data.
 
-Images are stored in `config/www/community/jottick/` (served by Home Assistant at `/local/community/jottick/`). Calendar exports are stored privately in `config/jottick/calendar/` and downloaded through an expiring link from the dashboard.
+Photos are stored privately in `config/jottick/images/` and `config/jottick/points/`. You have to be signed in to Home Assistant to see them. Calendar exports are stored privately in `config/jottick/calendar/`.
 
 ---
 
@@ -393,16 +415,16 @@ JotTick creates sensors for each item:
 ## Recurring & Reminders
 
 ### How Recurring Resets Work
-1. Configuration is stored in `input_text.jottick_recurring_configs`
-2. An automation checks every minute if any reset is due
-3. When triggered, all items are unchecked (checklists) or set to "todo" (tasks)
+1. Repeats are saved in JotTick itself (`config/.storage/jottick_data`)
+2. JotTick checks every minute if a reset is due
+3. When it is, items get unchecked (lists) or set back to To Do (tasks). Repeats on a single item follow that item, even if you delete or move items above it
 
 ### How Reminders Work
-1. Configuration is stored in `input_text.jottick_reminder_configs`
-2. An automation checks at the configured interval
-3. If unchecked/incomplete items remain during active hours, a notification is sent
+1. Reminders are saved in JotTick itself too
+2. Every 5 minutes JotTick checks which reminders are due, based on the interval, days and hours you picked
+3. If there are still open items, a notification goes out listing them, with Open and Snooze buttons
 
-### Preset Times
+### Preset Times (classic dashboard)
 | Preset | Time(s) |
 |--------|---------|
 | Morning | 06:00 |

@@ -1,5 +1,62 @@
 ### Changelog
 
+### 2.0.0 : 12/21/26
+* **A note before you update** : 1.6.2 went out first today as a security update on purpose. 2.0.0 moves JotTick to the newer Home Assistant and the new built in Marketplace (what HACS became), so it needs Home Assistant 2026.11 or newer. I know that leaves some LTS users behind. If you look at my commits you will see I work on hobby projects more this time of year, because all my bosses are MIA for a few weeks during the holidays, so this is when I update my own homelab and everything else. To those of you who remain on LTS, 1.6.2 is as far as we go. Thanks.
+* **Requirements**
+  * Changed: Home Assistant 2026.11 or newer. Older versions stay on 1.6.2
+* **JotTick in your sidebar**
+  * Added: a JotTick page in the Home Assistant sidebar. No dashboard YAML, no resources, no HACS cards
+  * Added: Lists, Tasks with a list or board view, Notes, Calendar, Points, Stats and Settings
+  * Added: drag to reorder, drag cards between columns, tap a card to move it on a phone, filters for open, due today, overdue and mine
+  * Added: undo after deleting an item, real dialogs instead of browser popups, every button waits for Home Assistant and shows the error if something fails
+  * Added: Markdown notes, locked notes (same lock as before), photo captions and ordering, send now and schedule from the note
+  * Added: per person calendar month, agenda view, add an item due on a day
+  * Added: My points, prize shop with out of stock and cannot afford states, leaderboard with totals and medals, history, and a Manage area only points admins see
+  * Added: claim points for someone from the item menu, and "Who is buying" in the shop, so a shared tablet login works for everyone
+  * Added: the points settings (points on or off, show on lists and tasks, self claim, leaderboard, history, default points) and the calendar look (week start, show or hide and color for every event type) on the sidebar page. They stay in sync with the classic dashboard helpers both ways
+  * Added: created and edited events for notes, lists and task lists on the calendar
+  * Added: the ＋ quick add button with the old Quick tab templates (Shopping List, Packing List, To Do Today, Quick Note, Reminder note, Meal Plan)
+  * Added: repeat presets, hide done for tasks, sub items on board cards, side by side or stacked board, iCal export with a file name and what to include, and clear all reminders, repeats or scheduled sends for admins
+  * Added: pick the starting status when adding a task, an overdue banner on Lists, Tasks and the Calendar, achievement pictures, an "Everyone's achievements" card, and list, task list and item counts on Stats
+* **Backend**
+  * Added: every list and task item has a stable ID. Item services take `item_id`, and `item_index` still works
+  * Added: services return their result when asked (`return_response`)
+  * Added: `jottick.update_settings` (settings live in JotTick now, the old helpers are optional), `clear_schedules`, `move_item`, `set_reminder`, `remove_reminder`, `set_recurring`, `remove_recurring`, `schedule_note`, `cancel_scheduled_note`, `send_note`, `set_user_device`, `remove_user_device`, `set_aliases`, `remove_aliases`
+  * Added: add item takes a due date, time, points and person in one call. Update item can change who it is for
+  * Added: every list is also a Home Assistant to do list (`todo.jottick_to_do_...`)
+  * Added: items remember when they were done, and the item count sensors now count task items too
+  * Changed: reminders, repeats, scheduled notes and overdue alerts run inside JotTick. Your old settings are copied over on the first start, and old item repeats get pinned to the item so deleting an item above them no longer moves them
+  * Changed: if the old automations are still on, JotTick leaves those jobs to them so nothing fires twice
+  * Changed: deleting a status column moves its items to To Do (or the column you pick). To Do and Completed cannot be deleted
+  * Changed: deleting a list, task list or note also removes its reminder, repeats and scheduled sends
+  * Changed: duplicating a list or task list makes its points claimable again
+  * Changed: Markdown notes are sent to phones as clean text without the # and ** marks
+* **Points**
+  * Changed: checking off an item with points pays the person it is for. If nobody is assigned, it now pays the person linked to whoever tapped it
+  * Changed: claiming an item with no points of its own uses the default points setting instead of a fixed 1 (lists) or 5 (tasks)
+* **Security**
+  * Fixed: note, prize and achievement pictures moved from `www/community/jottick` to a private folder and need a signed in user. Old pictures move over by themselves
+  * Fixed: an unsigned picture request gets a plain not found instead of a failed login, so it can never trip the IP ban
+  * Fixed: private iCal links never reach the browser, including in imported events
+  * Fixed: HTML notes in the sidebar page drop scripts and outside pictures
+* **Classic dashboard fixes**
+  * Fixed: Hide completed now works in the right column of Lists
+  * Fixed: the monthly day picker was missing in the left column so it always saved day 1
+  * Fixed: 21th, 22th and 23th. Days 29 to 31 can be picked, shorter months use their last day
+  * Fixed: Kanban grandchild items showed under the wrong card or not at all
+  * Fixed: Markdown styles never applied, and unlocking a Markdown note showed its marker
+  * Fixed: photos could upload before the note existed, and failed uploads counted as done
+  * Fixed: the selected calendar day is highlighted, and days from the next and last month can be clicked
+  * Fixed: a prize quantity of 0 became unlimited, and out of stock prizes said Redeemed
+  * Fixed: User Achievements showed twice
+  * Fixed: long items were silently dropped. Actions now call JotTick directly instead of going through text helpers, so there is no 255 character limit and JotTick knows who tapped
+  * Fixed: reminders ignored their interval and could send every 5 minutes
+* **Upgrade Information**
+  * Replace everything in custom_components/jottick/. New files: panel.py, scheduler.py, todo.py, websocket.py and the frontend folder
+  * Replace packages/jottick.yaml, or jottick_automations.yaml if you do not use packages. Four automations were removed because JotTick does that work now
+  * Optional: replace jottick_dashboard.yaml if you still use the classic dashboard
+  * Restart Home Assistant
+
 ### 1.6.2 : 12/18/26
 * **Security**
   * Fixed: prize and achievement image uploads now need a Home Assistant admin or a linked points admin

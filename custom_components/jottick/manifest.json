@@ -4,12 +4,12 @@
     "categories": ["productivity_information.calendars_todos", "productivity_information.documents_photos"],
     "codeowners": ["@gelatinescreams"],
     "config_flow": true,
-    "dependencies": ["http"],
+    "dependencies": ["frontend", "http", "panel_custom"],
     "documentation": "https://github.com/gelatinescreams/JotTick",
     "integration_type": "service",
     "iot_class": "calculated",
     "issue_tracker": "https://github.com/gelatinescreams/JotTick/issues",
     "requirements": [],
     "single_config_entry": true,
-    "version": "1.6.2"
+    "version": "2.0.0"
 }
