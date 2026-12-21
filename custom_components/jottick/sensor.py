@@ -5,6 +5,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from datetime import datetime, timedelta
@@ -14,6 +15,14 @@ import logging
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def service_device_info(entry) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name="JotTick",
+        entry_type=DeviceEntryType.SERVICE,
+    )
 
 
 def recurring_applies_on(config: dict, now) -> bool:
@@ -140,25 +149,22 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+    coordinator = entry.runtime_data
 
     sensors = [
-        JotTickSensor(coordinator, "total_notes", "Total Notes", "mdi:note-text"),
-        JotTickSensor(coordinator, "total_checklists", "Total Checklists", "mdi:format-list-checks"),
-        JotTickSensor(coordinator, "total_items", "Total Items", "mdi:checkbox-marked"),
-        JotTickSensor(coordinator, "completed_items", "Completed Items", "mdi:check-all"),
-        JotTickSensor(coordinator, "pending_items", "Pending Items", "mdi:clock-outline"),
-        JotTickSensor(coordinator, "completion_rate", "Completion Rate", "mdi:percent"),
-        JotTickSensor(coordinator, "total_tasks", "Total Tasks", "mdi:clipboard-list"),
-        JotTickSensor(coordinator, "overdue_items", "Overdue Items", "mdi:alert-circle"),
-        JotTickSensor(coordinator, "imported_events", "Imported Events", "mdi:calendar-import"),
-        JotTickCalendarEventsSensor(coordinator, hass),
+        JotTickSensor(coordinator, entry, "total_notes", "Total Notes", "mdi:note-text"),
+        JotTickSensor(coordinator, entry, "total_checklists", "Total Checklists", "mdi:format-list-checks"),
+        JotTickSensor(coordinator, entry, "total_items", "Total Items", "mdi:checkbox-marked"),
+        JotTickSensor(coordinator, entry, "completed_items", "Completed Items", "mdi:check-all"),
+        JotTickSensor(coordinator, entry, "pending_items", "Pending Items", "mdi:clock-outline"),
+        JotTickSensor(coordinator, entry, "completion_rate", "Completion Rate", "mdi:percent"),
+        JotTickSensor(coordinator, entry, "total_tasks", "Total Tasks", "mdi:clipboard-list"),
+        JotTickSensor(coordinator, entry, "overdue_items", "Overdue Items", "mdi:alert-circle"),
+        JotTickSensor(coordinator, entry, "imported_events", "Imported Events", "mdi:calendar-import"),
+        JotTickCalendarEventsSensor(coordinator, entry, hass),
     ]
-    
+
     async_add_entities(sensors)
-    
-    if "entity_ids" not in hass.data[DOMAIN][entry.entry_id]:
-        hass.data[DOMAIN][entry.entry_id]["entity_ids"] = set()
 
     _remove_orphaned_entities(hass, entry, coordinator)
     _update_entities(hass, entry, coordinator, async_add_entities)
@@ -197,7 +203,7 @@ def _update_entities(hass, entry, coordinator, async_add_entities):
     tasks = coordinator.data.get("tasks", [])
 
     current_ids = _current_item_ids(coordinator)
-    tracked_ids = hass.data[DOMAIN][entry.entry_id]["entity_ids"]
+    tracked_ids = coordinator.tracked_item_ids
 
     removed_ids = tracked_ids - current_ids
     if removed_ids:
@@ -214,15 +220,15 @@ def _update_entities(hass, entry, coordinator, async_add_entities):
         
         for note in notes:
             if f"note_{note['id']}" in new_ids:
-                new_entities.append(JotTickNoteSensor(coordinator, note['id'], note['title']))
+                new_entities.append(JotTickNoteSensor(coordinator, entry, note['id'], note['title']))
         
         for checklist in checklists:
             if f"list_{checklist['id']}" in new_ids:
-                new_entities.append(JotTickChecklistSensor(coordinator, checklist['id'], checklist['title']))
+                new_entities.append(JotTickChecklistSensor(coordinator, entry, checklist['id'], checklist['title']))
         
         for task in tasks:
             if f"task_{task['id']}" in new_ids:
-                new_entities.append(JotTickTaskSensor(coordinator, task['id'], task['title']))
+                new_entities.append(JotTickTaskSensor(coordinator, entry, task['id'], task['title']))
         
         if new_entities:
             async_add_entities(new_entities)
@@ -230,11 +236,14 @@ def _update_entities(hass, entry, coordinator, async_add_entities):
 
 
 class JotTickSensor(CoordinatorEntity, SensorEntity):
+    _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset({"overdue_items", "sources"})
 
-    def __init__(self, coordinator, sensor_type, name, icon):
+    def __init__(self, coordinator, entry, sensor_type, name, icon):
         super().__init__(coordinator)
         self._sensor_type = sensor_type
-        self._attr_name = f"JotTick {name}"
+        self._attr_name = name
+        self._attr_device_info = service_device_info(entry)
         self._attr_unique_id = f"jottick_{sensor_type}"
         self._attr_icon = icon
         self._attr_state_class = SensorStateClass.MEASUREMENT
@@ -326,7 +335,7 @@ class JotTickSensor(CoordinatorEntity, SensorEntity):
         
         elif self._sensor_type == "imported_events":
             return {
-                "sources": copy.deepcopy(self.coordinator.data.get("ical_sources", [])),
+                "sources": self.coordinator.public_ical_sources(),
                 "event_count": len(self.coordinator.data.get("imported_events", [])),
             }
         
@@ -334,15 +343,22 @@ class JotTickSensor(CoordinatorEntity, SensorEntity):
 
 
 class JotTickNoteSensor(CoordinatorEntity, SensorEntity):
+    _attr_has_entity_name = True
     _unrecorded_attributes = frozenset({"content", "images"})
 
-    def __init__(self, coordinator, note_id, title):
+    def __init__(self, coordinator, entry, note_id, title):
         super().__init__(coordinator)
         self.note_id = note_id
         self._title = title
-        self._attr_name = f"JotTick Note: {title}"
+        self._attr_device_info = service_device_info(entry)
         self._attr_unique_id = f"jottick_note_{note_id}"
         self._attr_icon = "mdi:note-text"
+
+    @property
+    def name(self):
+        item = self._get_note()
+        title = item.get("title") if item else None
+        return f"Note: {title or self._title}"
 
     @property
     def native_value(self):
@@ -380,15 +396,22 @@ class JotTickNoteSensor(CoordinatorEntity, SensorEntity):
 
 
 class JotTickChecklistSensor(CoordinatorEntity, SensorEntity):
+    _attr_has_entity_name = True
     _unrecorded_attributes = frozenset({"items", "flat_items", "due_items"})
 
-    def __init__(self, coordinator, checklist_id, title):
+    def __init__(self, coordinator, entry, checklist_id, title):
         super().__init__(coordinator)
         self.checklist_id = checklist_id
         self._title = title
-        self._attr_name = f"JotTick List: {title}"
+        self._attr_device_info = service_device_info(entry)
         self._attr_unique_id = f"jottick_list_{checklist_id}"
         self._attr_icon = "mdi:format-list-checks"
+
+    @property
+    def name(self):
+        item = self._get_checklist()
+        title = item.get("title") if item else None
+        return f"List: {title or self._title}"
 
     @property
     def native_value(self):
@@ -443,15 +466,22 @@ class JotTickChecklistSensor(CoordinatorEntity, SensorEntity):
 
 
 class JotTickTaskSensor(CoordinatorEntity, SensorEntity):
+    _attr_has_entity_name = True
     _unrecorded_attributes = frozenset({"items", "flat_items", "due_items", "statuses", "status_counts"})
 
-    def __init__(self, coordinator, task_id, title):
+    def __init__(self, coordinator, entry, task_id, title):
         super().__init__(coordinator)
         self.task_id = task_id
         self._title = title
-        self._attr_name = f"JotTick Task: {title}"
+        self._attr_device_info = service_device_info(entry)
         self._attr_unique_id = f"jottick_task_{task_id}"
         self._attr_icon = "mdi:clipboard-list"
+
+    @property
+    def name(self):
+        item = self._get_task()
+        title = item.get("title") if item else None
+        return f"Task: {title or self._title}"
 
     @property
     def native_value(self):
@@ -563,6 +593,7 @@ CALENDAR_SETTING_ENTITIES = [
 
 
 class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
+    _attr_has_entity_name = True
     _unrecorded_attributes = frozenset({"events", "dates_with_events"})
 
     async def async_added_to_hass(self):
@@ -587,10 +618,11 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
             self._cache = self._compute_all_events()
         return self._cache
 
-    def __init__(self, coordinator, hass):
+    def __init__(self, coordinator, entry, hass):
         super().__init__(coordinator)
         self._hass = hass
-        self._attr_name = "JotTick Calendar Events"
+        self._attr_name = "Calendar Events"
+        self._attr_device_info = service_device_info(entry)
         self._attr_unique_id = "jottick_calendar_events"
         self._attr_icon = "mdi:calendar"
         self._cache = None
@@ -765,7 +797,7 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
                                     'item_type': 'note'
                                 })
             except Exception as e:
-                _LOGGER.debug(f"Error getting scheduled notes: {e}")
+                _LOGGER.debug("Error getting scheduled notes: %s", e)
         checklists = self.coordinator.data.get("checklists", [])
         for checklist in checklists:
             list_id = checklist.get("id", "")
@@ -889,9 +921,6 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
             if rec_sensor and rec_sensor.attributes:
                 recurring_configs = rec_sensor.attributes.get('configs', {})
                 if isinstance(recurring_configs, dict):
-                    today_dow = dt_util.now().weekday()
-                    is_weekday = today_dow < 5
-                    is_weekend = today_dow >= 5
                     for item_id, config in recurring_configs.items():
                         if not isinstance(config, dict):
                             continue
@@ -919,7 +948,7 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
                                 'description': 'Resets: ' + times_str
                             })
         except Exception as e:
-            _LOGGER.debug(f"Error getting recurring configs: {e}")
+            _LOGGER.debug("Error getting recurring configs: %s", e)
         try:
             rem_sensor = self._hass.states.get('sensor.jottick_reminders')
             if rem_sensor and rem_sensor.attributes:
@@ -959,7 +988,7 @@ class JotTickCalendarEventsSensor(CoordinatorEntity, SensorEntity):
                                 'description': 'Every ' + interval
                             })
         except Exception as e:
-            _LOGGER.debug(f"Error getting reminder configs: {e}")
+            _LOGGER.debug("Error getting reminder configs: %s", e)
         if show_imported:
             imported_events = self.coordinator.data.get("imported_events", [])
             for evt in imported_events:

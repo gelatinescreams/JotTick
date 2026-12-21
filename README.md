@@ -29,7 +29,14 @@ A notes, checklists, task management, calendar and chore/gamification integratio
 ### Demo
 [Test drive the features at JotTick.com](https://jottick.com)
 
-### New 1.6.1 12/18/26
+### New 1.6.2 12/18/26
+* **Security** :
+  * Fixed: prize and achievement image uploads, and setting points on an item, now need a Home Assistant admin or a linked points admin
+  * Fixed: claiming points can no longer set its own point value or pretend to be an admin
+  * Fixed: private iCal links are no longer written to the log or shown in sensor attributes
+* **Home Assistant housekeeping** : Lots of cleanup under the hood. Full list in the [changelog](changelog.md)
+
+### 1.6.1 12/18/26
 * **Review fixes** :
   * Fixed: removing an achievement with an image no longer blocks Home Assistant's event loop with file I/O. Thank you to @frenck
   * Fixed: removing a note with an image no longer does any file I/O on Home Assistant's event loop. Thank you to @frenck
@@ -327,7 +334,7 @@ Most services can be used by anyone who can use your dashboard. These need a Hom
 * `jottick.import_ical`, `jottick.remove_ical_import`, `jottick.refresh_ical_imports`
 * `jottick.set_points_admins`, `jottick.add_points_admin`, `jottick.remove_points_admin`
 
-Points admin actions (creating, editing and deleting users, prizes and achievements, adjusting, deducting and resetting points, awarding and revoking achievements, clearing points data) need a Home Assistant admin, or a Home Assistant user that is linked to a JotTick points admin (`linked_ha_user` on the points user). When "Allow self claim" is off, claiming points also needs an admin. Automations and scripts without a user are always allowed.
+Points admin actions (creating, editing and deleting users, prizes and achievements, uploading prize and achievement images, setting points on items, adjusting, deducting and resetting points, awarding and revoking achievements, clearing points data) need a Home Assistant admin, or a Home Assistant user that is linked to a JotTick points admin (`linked_ha_user` on the points user). When "Allow self claim" is off, claiming points also needs an admin. Automations and scripts without a user are always allowed.
 
 ---
 

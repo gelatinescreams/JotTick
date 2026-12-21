@@ -10,6 +10,7 @@ import logging
 import re
 
 from .const import DOMAIN
+from .sensor import service_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -19,7 +20,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+    coordinator = entry.runtime_data
 
     entities = [
         JotTickNoteCreatedCalendar(coordinator, entry, hass),
@@ -31,9 +32,7 @@ async def async_setup_entry(
         JotTickTaskDueDatesCalendar(coordinator, entry, hass),
     ]
 
-    if "ical_calendar_entities" not in hass.data[DOMAIN][entry.entry_id]:
-        hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"] = {}
-    tracked = hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"]
+    tracked = coordinator.ical_calendar_entities
 
     ical_sources = coordinator.data.get("ical_sources", [])
     ical_unique_ids = set()
@@ -59,12 +58,12 @@ async def async_setup_entry(
     def handle_ical_update():
         current_sources = coordinator.data.get("ical_sources", [])
         current_urls = {s["url"] for s in current_sources}
-        tracked_urls = set(hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"].keys())
+        tracked_urls = set(coordinator.ical_calendar_entities.keys())
 
         removed_urls = tracked_urls - current_urls
         if removed_urls:
             registry = er.async_get(hass)
-            tracked = hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"]
+            tracked = coordinator.ical_calendar_entities
             for url in removed_urls:
                 unique_id = tracked.pop(url, None)
                 if isinstance(unique_id, str):
@@ -79,7 +78,7 @@ async def async_setup_entry(
                 if source["url"] in new_urls:
                     cal = JotTickICalCalendar(coordinator, entry, source, hass)
                     new_entities.append(cal)
-                    hass.data[DOMAIN][entry.entry_id]["ical_calendar_entities"][source["url"]] = cal.unique_id
+                    coordinator.ical_calendar_entities[source["url"]] = cal.unique_id
             if new_entities:
                 async_add_entities(new_entities)
 
@@ -128,6 +127,7 @@ class BaseJotTickCalendar(CoordinatorEntity, CalendarEntity):
         super().__init__(coordinator)
         self._entry = entry
         self._hass = hass
+        self._attr_device_info = service_device_info(entry)
 
     @property
     def event(self) -> CalendarEvent | None:
@@ -143,7 +143,7 @@ class BaseJotTickCalendar(CoordinatorEntity, CalendarEntity):
                     return evt
             return events[0] if events else None
         except Exception as e:
-            _LOGGER.error(f"Error in {self.__class__.__name__}.event: {e}")
+            _LOGGER.error("Error in %s.event: %s", self.__class__.__name__, e)
             return None
 
     async def async_get_events(
@@ -166,7 +166,7 @@ class BaseJotTickCalendar(CoordinatorEntity, CalendarEntity):
 
             return sorted(filtered, key=lambda e: e.start.date() if isinstance(e.start, datetime) else e.start)
         except Exception as e:
-            _LOGGER.error(f"Error in {self.__class__.__name__}.async_get_events: {e}")
+            _LOGGER.error("Error in %s.async_get_events: %s", self.__class__.__name__, e)
             return []
 
     def _get_events_list(self) -> list[CalendarEvent]:
@@ -178,7 +178,7 @@ class JotTickNoteCreatedCalendar(BaseJotTickCalendar):
     def __init__(self, coordinator, entry: ConfigEntry, hass: HomeAssistant):
         super().__init__(coordinator, entry, hass)
         self._attr_unique_id = f"{entry.entry_id}_calendar_note_created"
-        self._attr_name = "JotTick Note Created"
+        self._attr_name = "Note Created"
         self._attr_icon = "mdi:note-plus"
         self._toggle_entity = "input_boolean.jottick_calendar_show_note_created"
 
@@ -218,7 +218,7 @@ class JotTickNoteEditedCalendar(BaseJotTickCalendar):
     def __init__(self, coordinator, entry: ConfigEntry, hass: HomeAssistant):
         super().__init__(coordinator, entry, hass)
         self._attr_unique_id = f"{entry.entry_id}_calendar_note_edited"
-        self._attr_name = "JotTick Note Edited"
+        self._attr_name = "Note Edited"
         self._attr_icon = "mdi:note-edit"
         self._toggle_entity = "input_boolean.jottick_calendar_show_note_edited"
 
@@ -259,7 +259,7 @@ class JotTickNoteRemindersCalendar(BaseJotTickCalendar):
     def __init__(self, coordinator, entry: ConfigEntry, hass: HomeAssistant):
         super().__init__(coordinator, entry, hass)
         self._attr_unique_id = f"{entry.entry_id}_calendar_note_reminders"
-        self._attr_name = "JotTick Note Reminders"
+        self._attr_name = "Note Reminders"
         self._attr_icon = "mdi:bell"
         self._toggle_entity = "input_boolean.jottick_calendar_show_note_reminders"
 
@@ -317,7 +317,7 @@ class JotTickListCreatedCalendar(BaseJotTickCalendar):
     def __init__(self, coordinator, entry: ConfigEntry, hass: HomeAssistant):
         super().__init__(coordinator, entry, hass)
         self._attr_unique_id = f"{entry.entry_id}_calendar_list_created"
-        self._attr_name = "JotTick List Created"
+        self._attr_name = "List Created"
         self._attr_icon = "mdi:playlist-plus"
         self._toggle_entity = "input_boolean.jottick_calendar_show_list_created"
 
@@ -357,7 +357,7 @@ class JotTickListEditedCalendar(BaseJotTickCalendar):
     def __init__(self, coordinator, entry: ConfigEntry, hass: HomeAssistant):
         super().__init__(coordinator, entry, hass)
         self._attr_unique_id = f"{entry.entry_id}_calendar_list_edited"
-        self._attr_name = "JotTick List Edited"
+        self._attr_name = "List Edited"
         self._attr_icon = "mdi:playlist-edit"
         self._toggle_entity = "input_boolean.jottick_calendar_show_list_edited"
 
@@ -398,7 +398,7 @@ class JotTickListDueDatesCalendar(BaseJotTickCalendar):
     def __init__(self, coordinator, entry: ConfigEntry, hass: HomeAssistant):
         super().__init__(coordinator, entry, hass)
         self._attr_unique_id = f"{entry.entry_id}_calendar_list_due"
-        self._attr_name = "JotTick List Due Dates"
+        self._attr_name = "List Due Dates"
         self._attr_icon = "mdi:calendar-check"
         self._toggle_entity = "input_boolean.jottick_calendar_show_list_due"
 
@@ -488,7 +488,7 @@ class JotTickTaskDueDatesCalendar(BaseJotTickCalendar):
     def __init__(self, coordinator, entry: ConfigEntry, hass: HomeAssistant):
         super().__init__(coordinator, entry, hass)
         self._attr_unique_id = f"{entry.entry_id}_calendar_task_due"
-        self._attr_name = "JotTick Task Due Dates"
+        self._attr_name = "Task Due Dates"
         self._attr_icon = "mdi:calendar-clock"
         self._toggle_entity = "input_boolean.jottick_calendar_show_task_due"
 
@@ -586,7 +586,7 @@ class JotTickICalCalendar(BaseJotTickCalendar):
         safe_name = re.sub(r"_+", "_", safe_name).strip("_")
 
         self._attr_unique_id = f"{entry.entry_id}_calendar_ical_{source.get('id', safe_name)}"
-        self._attr_name = f"JotTick iCal {self._source_name}"
+        self._attr_name = f"iCal {self._source_name}"
         self._attr_icon = "mdi:calendar-import"
         self._toggle_entity = "input_boolean.jottick_calendar_show_imported"
 

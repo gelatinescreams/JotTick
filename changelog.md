@@ -1,5 +1,26 @@
 ### Changelog
 
+### 1.6.2 : 12/18/26
+* **Security**
+  * Fixed: prize and achievement image uploads now need a Home Assistant admin or a linked points admin
+  * Fixed: setting points on an item (`jottick.set_item_points`) is now a points admin action
+  * Fixed: claiming points can no longer set its own point value or pretend to be an admin. Only admins can override
+  * Fixed: private iCal links are no longer written to the log or shown in sensor attributes. Only the host name is shown
+  * Fixed: uploads are written to disk as they arrive instead of being held in memory
+* **Home Assistant housekeeping**
+  * Changed: services are registered once at startup and check what you send. A missing title or ID now gives a real error
+  * Changed: no more refreshing every 5 minutes. Overdue items roll over at midnight
+  * Changed: renaming a note, list or task now renames its sensor. Entity IDs stay the same
+  * Changed: all JotTick entities now sit under one JotTick service device
+  * Changed: removing an imported calendar now goes by its ID. The full URL still works in `jottick.remove_ical_import`
+  * Changed: points history updates only send the latest 200 entries
+  * Changed: template sensors use the current trigger syntax
+  * Fixed: monthly and yearly repeats on imported calendars handle leap years and skipped dates
+* **Upgrade Information**
+  * Replace everything in custom_components/jottick/. There is one new file, schemas.py
+  * Replace jottick_dashboard.yaml and packages/jottick.yaml. If you do not use packages, replace jottick_input_helpers.yaml instead
+  * Restart Home Assistant
+
 ### 1.6.1 : 12/18/26
 * **Home Assistant review fixes**
   * Fixed: removing an achievement with an image no longer blocks Home Assistant's event loop with file I/O. Thank you to @frenck

@@ -678,10 +678,10 @@ input_datetime:
     
 template:
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_reminder_update
     sensor:
       - name: "JotTick Reminders"
@@ -700,12 +700,12 @@ template:
               {{ this.attributes.configs | default({}) }}
             {% endif %}
             
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: time_pattern
+      - trigger: time_pattern
         minutes: "/30"
-      - platform: event
+      - trigger: event
         event_type: jottick_refresh_notifiers
     sensor:
       - name: "JotTick Available Notifiers"
@@ -736,10 +736,10 @@ template:
             {% endif %}
             {{ ns.services | unique | list }}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_recurring_update
     sensor:
       - name: "JotTick Recurring"
@@ -758,10 +758,10 @@ template:
               {{ this.attributes.configs | default({}) }}
             {% endif %}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_scheduled_notes_update
     sensor:
       - name: "JotTick Scheduled Notes"
@@ -780,10 +780,10 @@ template:
               {{ this.attributes.schedules | default({}) }}
             {% endif %}          
             
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_user_devices_update
     sensor:
       - name: "JotTick User Devices"
@@ -806,10 +806,10 @@ template:
               {}
             {% endif %}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_aliases_update
     sensor:
       - name: "JotTick Reminder Aliases"
@@ -832,10 +832,10 @@ template:
               {}
             {% endif %}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_points_users_update
     sensor:
       - name: "JotTick Points Users"
@@ -858,10 +858,10 @@ template:
               {}
             {% endif %}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_points_history_update
     sensor:
       - name: "JotTick Points History"
@@ -884,10 +884,10 @@ template:
               []
             {% endif %}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_points_prizes_update
     sensor:
       - name: "JotTick Points Prizes"
@@ -910,10 +910,10 @@ template:
               []
             {% endif %}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_points_admins_update
     sensor:
       - name: "JotTick Points Admins"
@@ -936,10 +936,10 @@ template:
               []
             {% endif %}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_achievements_update
     sensor:
       - name: "JotTick Achievements"
@@ -962,10 +962,10 @@ template:
               []
             {% endif %}
 
-  - trigger:
-      - platform: homeassistant
+  - triggers:
+      - trigger: homeassistant
         event: start
-      - platform: event
+      - trigger: event
         event_type: jottick_user_achievements_update
     sensor:
       - name: "JotTick User Achievements"

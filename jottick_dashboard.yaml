@@ -4348,7 +4348,7 @@ views:
                             <div class="jt-ical-source-name">{{ (source.name | default('Imported Calendar')) | e }} <span style="font-size:0.75em;color:var(--secondary-text-color);">({{ (source.event_count | default(0)) | e }} events)</span></div>
                             <div class="jt-ical-source-url">{{ (source.url | truncate(40)) | e }}</div>
                           </div>
-                          <button class="jt-ical-remove" onclick="if(confirm('Remove this calendar?')){var ha=document.querySelector('home-assistant');ha.hass.callService('jottick','remove_ical_import',{url:{{ (source.url) | string | to_json | e }}});}">Remove</button>
+                          <button class="jt-ical-remove" onclick="if(confirm('Remove this calendar?')){var ha=document.querySelector('home-assistant');ha.hass.callService('jottick','remove_ical_import',{source_id:{{ (source.id) | string | to_json | e }}});}">Remove</button>
                         </div>
                         {% endfor %}
                       </div>

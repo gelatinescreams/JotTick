@@ -706,10 +706,16 @@ remove_ical_import:
   name: Remove iCal Import
   description: Remove an imported iCal source and all its events
   fields:
+    source_id:
+      name: Source ID
+      description: The ID of the imported source, shown in the sources attribute of sensor.jottick_imported_events
+      required: false
+      selector:
+        text:
     url:
       name: URL
-      description: The iCal URL to remove
-      required: true
+      description: The full iCal URL to remove. Use this or the source ID
+      required: false
       selector:
         text:
 
