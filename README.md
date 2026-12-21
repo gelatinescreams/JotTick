@@ -29,7 +29,7 @@ A notes, checklists, task management, calendar and chore/gamification integratio
 ### Demo
 [Test drive the features at JotTick.com](https://jottick.com)
 
-### New 1.6.2 12/18/26
+### New 1.6.2 12/21/26
 * **Security** :
   * Fixed: prize and achievement image uploads, and setting points on an item, now need a Home Assistant admin or a linked points admin
   * Fixed: claiming points can no longer set its own point value or pretend to be an admin
