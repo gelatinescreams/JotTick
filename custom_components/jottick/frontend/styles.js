@@ -75,9 +75,9 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--jt-accent)
 .empty .btn { margin-top: 12px; }
 .spinner { width: 36px; height: 36px; border: 3px solid var(--jt-line); border-top-color: var(--jt-accent); border-radius: 50%; animation: spin 1s linear infinite; margin: 40px auto; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 140%); background: #323232; color: #fff; padding: 10px 12px 10px 16px; border-radius: 8px; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); transition: transform .2s ease; z-index: 30; box-shadow: 0 4px 12px rgba(0,0,0,.3); min-height: 48px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, calc(100% + 40px)); visibility: hidden; background: #323232; color: #fff; padding: 10px 12px 10px 16px; border-radius: 8px; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); transition: transform .2s ease; z-index: 30; box-shadow: 0 4px 12px rgba(0,0,0,.3); min-height: 48px; }
 .toast > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.toast.show { transform: translate(-50%, 0); }
+.toast.show { transform: translate(-50%, 0); visibility: visible; }
 .toast.error { background: var(--jt-danger); }
 .toast-action { background: transparent; border: none; color: #8ecbff; font-weight: 600; cursor: pointer; min-height: 40px; padding: 0 8px; text-transform: uppercase; }
 .toast.error .toast-action { color: #fff; }
